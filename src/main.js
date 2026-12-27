@@ -8,8 +8,8 @@ try { R = new Renderer(view); } catch (e) { $('err').textContent = '渲染初始
 
 // 新手引导：完成条件满足后进入下一条
 const HINTS = [
-  ['移动鼠标转向，WASD 平移，空格 / C 升降，Shift 加力', g => g.moved3 > 2.2],
-  ['按 E / Q 沿第四维 ANA / KATA 移动——看墙壁如何变形，右侧标尺显示你在第四轴的位置', g => g.movedA > 1.6],
+  ['移动鼠标转向，WASD 平移，空格 / C 升降，Q / E 滚转，Shift 加力', g => g.moved3 > 2.2],
+  ['按住鼠标右键再按 E / Q，沿第四维 ANA / KATA 移动——看墙壁如何变形，右侧标尺显示你在第四轴的位置', g => g.movedA > 1.6],
   ['滚动滚轮，把视野转向第四维——转满 90° 就面向小窗里的那个世界（X / Z 可一键转到位）', g => g.turnedA > 1.2 || g.quickN > 0],
   ['跟着光点与 ◇ 走。橙色＝在 ANA 侧，蓝色＝在 KATA 侧。按 G 可把姿态对齐到网格', g => g.level.rooms.some(r => r.visited && r !== g.level.start)],
   ['武器会自动开火。按鼠标中键锁定敌人或掉落物，镜头会自动跟踪它，包括切片外的线框“幽灵”', g => !!g.hard || g.kills > 2],
@@ -61,16 +61,16 @@ function events() {
   G.events.length = 0;
 }
 function input(dt) {
-  const k = c => keys[c] ? 1 : 0, hold = btn[2], s = .0021 * sens;
+  const k = c => keys[c] ? 1 : 0, hold = btn[2], s = .0021 * sens, qe = k('KeyE') - k('KeyQ');
   const inp = {
-    move: [k('KeyD') - k('KeyA'), k('Space') - k('KeyC'), k('KeyW') - k('KeyS'), k('KeyE') - k('KeyQ')],
+    move: [k('KeyD') - k('KeyA'), k('Space') - k('KeyC'), k('KeyW') - k('KeyS'), hold ? qe : 0],
     yaw: acc.yaw * s + (k('ArrowRight') - k('ArrowLeft')) * dt * 1.8, pitch: -acc.pitch * s * (invert ? -1 : 1) + (k('ArrowUp') - k('ArrowDown')) * dt * 1.8,
-    // 右键拖动：横向=滚转，纵向=上轴↔ANA 倾斜（滚轮负责 前↔ANA）
-    roll: acc.ta * s, tiltA: -acc.tilt * s, wheel: acc.wheel,
+    // Q/E=切片内滚转；按住右键时 Q/E=沿第四轴平移，拖动=前↔ANA / 上↔ANA 旋转
+    roll: hold ? 0 : qe, turnA: acc.ta * s, tiltA: -acc.tilt * s, wheel: acc.wheel,
     boost: k('ShiftLeft') || k('ShiftRight'), align: k('KeyV'), level: once.level, quick: once.quick, lock: once.lock,
   };
   acc.yaw = acc.pitch = acc.ta = acc.tilt = acc.wheel = 0; for (const q in once) delete once[q];
-  if (inp.quick) G.quickN++; if (inp.level) G.levelN++; G.turnedA += Math.abs(inp.wheel);
+  if (inp.quick) G.quickN++; if (inp.level) G.levelN++; G.turnedA += Math.abs(inp.wheel) + Math.abs(inp.turnA);
   return inp;
 }
 

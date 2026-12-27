@@ -18,7 +18,7 @@ class Game {
     this.p = {
       pos: [0, 0, 0, 0], vel: [0, 0, 0, 0], f: Frame.identity(), hull: 100, maxHull: 100, shield: 50, maxShield: 50, shieldRegen: 9, shieldDelay: 0,
       boost: 1, speed: 6.6, dmgMul: 1, cdMul: 1, areaMul: 1, gimbal: .9, magnet: 1,
-      xp: 0, lv: 1, weapons: [{ id: 'pulse', lv: 1, t: 0 }], passives: {}, recoil: 0, side: 1, turn: null, snap: null, wheel: 0,
+      xp: 0, lv: 1, weapons: [{ id: 'pulse', lv: 1, t: 0 }], passives: {}, recoil: 0, side: 1, turn: null, snap: null, roll: 0, wheel: 0,
     };
     this.nextLevel();
   }
@@ -93,7 +93,8 @@ class Game {
   steer(dt, inp) {
     const p = this.p, f = p.f;
     Frame.turn(f, 'F', 'R', inp.yaw || 0); Frame.turn(f, 'F', 'U', inp.pitch || 0);
-    Frame.turn(f, 'U', 'R', inp.roll || 0);
+    p.roll += ((inp.roll || 0) * 2.4 - p.roll) * (1 - Math.exp(-10 * dt)); if (inp.roll) p.snap = null;
+    Frame.turn(f, 'U', 'R', p.roll * dt);
     // 滚轮：平滑地在 前↔ANA 平面内旋转（锁定时忽略，避免按中键时误滚）
     if (inp.wheel && !this.hard) { p.wheel = clamp(p.wheel + inp.wheel, -Math.PI, Math.PI); p.snap = null; }
     if (p.wheel) { const a = p.wheel * (1 - Math.exp(-13 * dt)); Frame.turn(f, 'F', 'A', a); p.wheel -= a; if (Math.abs(p.wheel) < 1e-3) p.wheel = 0; }
