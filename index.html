@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>超胞零层 · SUBLEVEL 4D</title>
+<style>
+*{box-sizing:border-box;margin:0}html,body{height:100%;overflow:hidden;background:#05090f;color:#d8ecf5;font-family:"Bahnschrift","Microsoft YaHei UI","PingFang SC",sans-serif}
+#view,#hud{position:fixed;inset:0;width:100%;height:100%}#hud{pointer-events:none}.playing #view{cursor:none}
+.panel{display:none;position:fixed;inset:0;background:rgba(4,9,16,.8);overflow:auto;padding:24px}.panel.on{display:flex}.box{margin:auto;width:min(1000px,100%)}
+#title{background:radial-gradient(ellipse at 70% 30%,#16324a,#05090f 65%)}
+h1{font-size:clamp(38px,7vw,76px);letter-spacing:.06em;line-height:1.05;font-weight:700}h1 small{display:block;font-size:.26em;letter-spacing:.42em;color:#ff9a3d;font-weight:600;margin-bottom:10px}h2{font-size:30px;margin-bottom:12px}h3{font-size:14px;color:#ff9a3d;margin:0 0 8px}
+p{line-height:1.7;color:#a9c4d2;max-width:62ch}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:18px 0}
+button{font-family:inherit;font-size:15px;font-weight:600;color:#eafaff;background:#17405a;border:1px solid #2f6e90;padding:10px 18px;cursor:pointer}button:hover:not(:disabled){background:#22597b}button:focus-visible,input:focus-visible{outline:2px solid #ff9a3d}button:disabled{opacity:.4;cursor:default}
+.pri{background:#e07c1f;border-color:#ffab5c;color:#160a00;font-size:18px;padding:12px 30px}.pri:hover:not(:disabled){background:#ff9a3d}
+input[type=text]{font-family:inherit;font-size:15px;background:#0b1a26;border:1px solid #2a4b60;color:#fff;padding:10px;width:150px}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:6px 28px;font-size:14px;color:#a9c4d2;margin-top:10px}.keys b{display:inline-block;min-width:112px;color:#fff;font-weight:600}.o b{color:#ffb36a}
+.two{display:grid;grid-template-columns:1.1fr 1fr;gap:22px}@media(max-width:820px){.two{grid-template-columns:1fr}}#map{width:100%;height:400px;background:#081420;border:1px solid #1d3a4d;cursor:grab}
+#inv{display:grid;gap:7px;margin-bottom:10px;max-height:440px;overflow:auto}.gun{border-left:4px solid var(--c);background:#0d1f2d;padding:7px 11px;display:grid;grid-template-columns:1fr auto;font-size:13px;color:#a9c4d2}.gun b{color:var(--c);font-size:15px}.gun i{font-style:normal}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:20px}.card{display:block;text-align:left;padding:20px 22px;border-top:4px solid var(--c)}.card i,.card em{font-style:normal;font-size:13px;color:var(--c)}.card em{display:block;margin:-4px 0 8px;color:#fff}.card b{display:block;font-size:20px;margin-bottom:8px}.card span{color:#b7d4e2;font-weight:400;font-size:14px}
+#err{display:none;position:fixed;inset:auto 0 0 0;background:#7a1c14;padding:12px;white-space:pre-wrap;z-index:9}
+</style></head><body>
+<canvas id="view"></canvas><canvas id="hud"></canvas>
+<div class="panel" id="title"><div class="box"><h1><small>SUBLEVEL 4D</small>超胞零层</h1>
+<p style="margin-top:14px">反应堆埋在一座四维地牢里。你的飞船能朝四个互相垂直的方向飞行，但眼睛只能看见其中一个三维切片。转动切片，找到通往 ANA 与 KATA 的走廊，摧毁相位锚和反应堆，然后撤离。死亡即重来。</p>
+<div class="row"><button class="pri" id="go">出击</button><input type="text" id="seed" placeholder="种子（可留空）" aria-label="关卡种子"><span id="best"></span></div>
+<h3>移动</h3><div class="keys"><div><b>鼠标</b>转向</div><div><b>W A S D</b>前后左右</div><div><b>空格 / C</b>上升 / 下降</div><div><b>Shift</b>加力</div><div><b>右键 + 横拖</b>滚转</div><div><b>自动开火</b>不用按键</div></div>
+<h3 style="margin-top:16px">四维与锁定</h3><div class="keys o"><div><b>E / Q</b>沿 ANA / KATA 移动</div><div><b>滚轮</b>视野转向第四维</div><div><b>中键</b>锁定敌人或掉落物并跟踪</div><div><b>X / Z</b>一键转 90° 面向 ANA / KATA</div><div><b>右键 + 纵拖</b>上轴↔ANA 倾斜</div><div><b>按住 V</b>转向导航点所在切片</div><div><b>G</b>姿态对齐网格</div><div><b>Tab</b>暂停、地图与武器</div><div><b>N / B / M / H</b>导航 / 小窗 / 声音 / 跳过引导</div></div>
+</div></div>
+<div class="panel" id="load"><div class="box" style="text-align:center"><h2>正在展开超胞……</h2></div></div>
+<div class="panel" id="pause"><div class="box"><div class="row" style="margin-top:0"><h2 style="margin:0 auto 0 0">暂停</h2><button class="pri" id="resume">继续 (Tab)</button><button id="quit">放弃任务</button></div>
+<div class="two"><div><h3>四维地图（拖动旋转）</h3><canvas id="map"></canvas><div class="row"><label>灵敏度 <input type="range" id="sens" min=".3" max="2.5" step=".05"></label><label><input type="checkbox" id="invy"> 反转 Y 轴</label></div></div>
+<div><h3>武器与被动 · 等级 <span id="lv"></span></h3><div id="inv"></div></div></div></div></div>
+<div class="panel" id="upgrade"><div class="box"><h2 id="cardhead"></h2><p id="cardsub"></p><div class="cards" id="ups"></div></div></div>
+<div class="panel" id="dead"><div class="box"><h2 style="color:#ff6a4d">飞船损毁</h2><p id="deadinfo"></p><div class="row"><button class="pri" id="again">再次出击</button></div></div></div>
+<div class="panel" id="win"><div class="box"><h2 style="color:#6dffc4">你逃出了第四维</h2><p id="wininfo"></p><div class="row"><button class="pri" id="again2">新的任务</button><button id="endless">继续深入（无尽）</button></div></div></div>
+<div id="err"></div>
+<script src="src/math4.js"></script><script src="src/level.js"></script><script src="src/models.js"></script><script src="src/weapons.js"></script><script src="src/game.js"></script><script src="src/render.js"></script><script src="src/audio.js"></script><script src="src/hud.js"></script><script src="src/main.js"></script>
+</body></html>
