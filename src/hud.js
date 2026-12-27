@@ -70,7 +70,7 @@ class Hud {
     this.ruler(g, cx, cy);
     // 左下状态
     const bw = clamp(W * .17, 150, 230), bx = 24;
-    this.bar(bx, H - 40, bw, 9, p.hull / p.maxHull, p.hull < 30 ? '#ff4a3a' : '#5fe08a', '船体', Math.ceil(p.hull) + '');
+    this.bar(bx, H - 40, bw, 9, p.hull / p.maxHull, p.hull < p.maxHull * .3 ? '#ff4a3a' : '#5fe08a', '船体', Math.ceil(p.hull) + '');
     this.bar(bx, H - 72, bw, 9, p.shield / p.maxShield, '#4db8ff', '护盾', Math.ceil(p.shield) + '');
     this.bar(bx, H - 104, bw, 5, p.boost, p.boostLock ? '#ff7755' : '#e8f4ff', '加力', '');
     // 右下：自动武器列表（细条 = 冷却）

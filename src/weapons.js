@@ -23,8 +23,8 @@ const PASSIVES = {
   damage: { name: '过载线圈', desc: '所有武器伤害 +12%', f: p => { p.dmgMul += .12; } },
   haste: { name: '超频核心', desc: '所有武器冷却 −8%', f: p => { p.cdMul *= .92; } },
   area: { name: '膨胀力场', desc: '弹体与爆炸范围 +12%', f: p => { p.areaMul += .12; } },
-  hull: { name: '强化船体', desc: '船体上限 +25，并修复 45', f: p => { p.maxHull += 25; p.hull = Math.min(p.maxHull, p.hull + 45); } },
-  shield: { name: '护盾电容', desc: '护盾上限 +15，恢复更快', f: p => { p.maxShield += 15; p.shieldRegen += 3; } },
+  hull: { name: '强化船体', desc: '船体上限 +50，并修复 90', f: p => { p.maxHull += 50; p.hull = Math.min(p.maxHull, p.hull + 90); } },
+  shield: { name: '护盾电容', desc: '护盾上限 +30，恢复更快', f: p => { p.maxShield += 30; p.shieldRegen += 5; } },
   engine: { name: '矢量引擎', desc: '全部四个方向的速度 +10%', f: p => { p.speed *= 1.1; } },
   magnet: { name: '超维磁场', desc: '拾取半径 +50%', f: p => { p.magnet += .5; } },
 };

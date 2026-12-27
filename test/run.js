@@ -73,7 +73,7 @@ for (const id in WEAPONS) { // 单武器靶场：每把武器单独都能造成�
 }
 // 机器人：只用玩家可用的输入（移动/瞄准/对齐），检验能否通关
 function bot(seed, levels, god) {
-  const g = new Game(seed); g.god = god; let t = 0, stuck = 0, dmgTaken = 0, lastHull = 150;
+  const g = new Game(seed); g.god = god; let t = 0, stuck = 0, dmgTaken = 0, lastHull = g.p.hull + g.p.shield;
   const log = []; let way = null, still = 0, xf = null, xr = null, xl = 0, unlock = [];
   while (g.depth <= levels && t < 60 * 120 * levels && still < 60 * 40) {
     const p = g.p, inp = { move: [0, 0, 0, 0] };

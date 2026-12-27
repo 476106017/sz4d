@@ -1,13 +1,13 @@
 'use strict';
 // ───────── 纯逻辑模拟（不依赖 DOM，可在 node 里跑） ─────────
 const ENEMY = {
-  drone: { name: '正十六胞无人机', hp: 26, r: .55, speed: 3.6, pref: 6, cd: 1.5, dmg: 7, bspd: 9, score: 10 },
-  kamikaze: { name: '五胞自爆体', hp: 15, r: .5, speed: 5.2, pref: 0, cd: 9, dmg: 22, score: 8 },
-  turret: { name: '超立方炮台', hp: 48, r: .75, speed: 0, pref: 0, cd: 2.4, dmg: 7, bspd: 11, burst: 3, score: 15 },
-  heavy: { name: '二十四胞重甲', hp: 115, r: .8, speed: 2.1, pref: 5, cd: 2.3, dmg: 8, bspd: 8, spread: 6, score: 30 },
-  stalker: { name: '维度潜行者', hp: 38, r: .6, speed: 4.6, pref: 5, cd: 1.9, dmg: 10, bspd: 12, score: 20 },
-  anchor: { name: '相位锚', hp: 130, r: .95, speed: 0, pref: 0, cd: 3.2, dmg: 8, bspd: 7, score: 50, still: true },
-  core: { name: '六百胞反应堆', hp: 650, r: 1.55, speed: 0, pref: 0, cd: 2, dmg: 9, bspd: 6.5, score: 200, still: true },
+  drone: { name: '正十六胞无人机', hp: 52, r: .55, speed: 3.6, pref: 6, cd: 1.5, dmg: 7, bspd: 9, score: 10 },
+  kamikaze: { name: '五胞自爆体', hp: 30, r: .5, speed: 5.2, pref: 0, cd: 9, dmg: 22, score: 8 },
+  turret: { name: '超立方炮台', hp: 90, r: .75, speed: 0, pref: 0, cd: 2.4, dmg: 7, bspd: 11, burst: 3, score: 15 },
+  heavy: { name: '二十四胞重甲', hp: 230, r: .8, speed: 2.1, pref: 5, cd: 2.3, dmg: 8, bspd: 8, spread: 6, score: 30 },
+  stalker: { name: '维度潜行者', hp: 78, r: .6, speed: 4.6, pref: 5, cd: 1.9, dmg: 10, bspd: 12, score: 20 },
+  anchor: { name: '相位锚', hp: 290, r: .95, speed: 0, pref: 0, cd: 3.2, dmg: 8, bspd: 7, score: 50, still: true },
+  core: { name: '六百胞反应堆', hp: 1300, r: 1.55, speed: 0, pref: 0, cd: 2, dmg: 9, bspd: 6.5, score: 200, still: true },
 };
 const PR = .38; // 飞船超球半径
 class Game {
@@ -16,7 +16,7 @@ class Game {
     this.state = 'play'; this.events = [];
     this.guideOn = true; this.pathOn = true; this.pending = 0;
     this.p = {
-      pos: [0, 0, 0, 0], vel: [0, 0, 0, 0], f: Frame.identity(), hull: 100, maxHull: 100, shield: 50, maxShield: 50, shieldRegen: 9, shieldDelay: 0,
+      pos: [0, 0, 0, 0], vel: [0, 0, 0, 0], f: Frame.identity(), hull: 200, maxHull: 200, shield: 100, maxShield: 100, shieldRegen: 16, shieldDelay: 0,
       boost: 1, speed: 6.6, dmgMul: 1, cdMul: 1, areaMul: 1, gimbal: .9, magnet: 1,
       xp: 0, lv: 1, weapons: [{ id: 'pulse', lv: 1, t: 0 }], passives: {}, recoil: 0, side: 1, turn: null, snap: null, roll: 0, wheel: 0,
     };
@@ -34,7 +34,7 @@ class Game {
     this.portal = null; this.field = null; this.guideField = null; this.guideKey = ''; this.guide = null; this.trail = []; this.guideOpen = false; this.goalDist = 0; this.curAnchor = null;
     this.fieldT = 0; this.guideT = 0; this.lock = null; this.shake = 0; this.hurts = []; this.nearRoom = L.start;
     p.pos = L.start.c.map(v => v + .5); p.vel = [0, 0, 0, 0]; p.f = Frame.identity(); p.turn = p.snap = null;
-    p.shield = p.maxShield; p.wheel = 0; if (this.depth > 1) p.hull = Math.min(p.maxHull, p.hull + 30);
+    p.shield = p.maxShield; p.wheel = 0; if (this.depth > 1) p.hull = Math.min(p.maxHull, p.hull + 60);
     for (const r of L.rooms) {
       if (r === L.start) continue;
       if (r === L.core) {
@@ -66,7 +66,7 @@ class Game {
     this.msg(`第 ${this.depth} 扇区 · 摧毁 ${this.anchors.length} 个相位锚，解除反应堆护盾`, '#9fe8ff');
   }
   addEnemy(type, pos, room) {
-    const d = ENEMY[type], hp = d.hp * (1 + (this.depth - 1) * (type === 'core' ? .4 : .24)), f = Frame.identity();
+    const d = ENEMY[type], hp = d.hp * (1 + (this.depth - 1) * (type === 'core' ? .5 : .45)), f = Frame.identity();
     if (!d.still) { Frame.turn(f, 'F', 'R', Math.random() * 6); Frame.turn(f, 'F', 'A', Math.random() * 6); }
     this.enemies.push({ type, d, pos: pos.slice(), vel: [0, 0, 0, 0], hp, max: hp, f, room, alert: false, cd: d.cd * (.5 + Math.random()), burst: 0, bt: 0, strafe: V.rand(), st: 0, flash: 0, los: false, lt: Math.random() * .2, phase: 0 });
   }
@@ -281,7 +281,7 @@ class Game {
   rollWeapon(rng = Math.random) { const ids = Object.keys(WEAPONS); return ids[Math.floor(rng() * ids.length)]; }
   weaponLv(id) { const w = this.p.weapons.find(w => w.id === id); return w ? w.lv : 0; }
   gainWeapon(id) {
-    const p = this.p; if (this.weaponLv(id) >= MAXLV) { const o = Object.keys(WEAPONS).filter(k => this.weaponLv(k) < MAXLV); if (!o.length) { p.hull = Math.min(p.maxHull, p.hull + 40); return this.msg('武器已全部满级，船体 +40', '#7dff9a'); } id = o[Math.floor(Math.random() * o.length)]; }
+    const p = this.p; if (this.weaponLv(id) >= MAXLV) { const o = Object.keys(WEAPONS).filter(k => this.weaponLv(k) < MAXLV); if (!o.length) { p.hull = Math.min(p.maxHull, p.hull + 80); return this.msg('武器已全部满级，船体 +80', '#7dff9a'); } id = o[Math.floor(Math.random() * o.length)]; }
     let w = p.weapons.find(w => w.id === id); if (w) w.lv++; else p.weapons.push(w = { id, lv: 1, t: 0 });
     this.msg(w.lv === 1 ? `获得 ${WEAPONS[id].name}——${WEAPONS[id].desc}` : `${WEAPONS[id].name} 升到 ${w.lv} 级`, KIND[WEAPONS[id].kind][1]);
   }
@@ -294,13 +294,13 @@ class Game {
     for (const id in PASSIVES) { const l = this.p.passives[id] || 0; if (l < PASSIVE_MAX) pool.push({ type: 'passive', id, lv: l, w: id === 'hull' && this.p.hull < this.p.maxHull * .5 ? 4 : 1.2, name: PASSIVES[id].name, desc: PASSIVES[id].desc, tag: ['被动', '#a8c4d4'] }); }
     const out = [];
     while (out.length < 3 && pool.length) { let r = Math.random() * pool.reduce((a, b) => a + b.w, 0), i = 0; while (i < pool.length - 1 && (r -= pool[i].w) > 0) i++; out.push(pool.splice(i, 1)[0]); }
-    return out.length ? out : [{ type: 'heal', name: '紧急修复', desc: '船体 +50', lv: 0, tag: ['补给', '#7dff9a'] }];
+    return out.length ? out : [{ type: 'heal', name: '紧急修复', desc: '船体 +100', lv: 0, tag: ['补给', '#7dff9a'] }];
   }
   choose(c) {
     this.pending = Math.max(0, this.pending - 1); const p = this.p;
     if (c.type === 'weapon') this.gainWeapon(c.id);
     else if (c.type === 'passive') { p.passives[c.id] = (p.passives[c.id] || 0) + 1; PASSIVES[c.id].f(p); }
-    else p.hull = Math.min(p.maxHull, p.hull + 50);
+    else p.hull = Math.min(p.maxHull, p.hull + 100);
   }
 
   updateFields(dt) {
@@ -512,7 +512,7 @@ class Game {
   take(k) {
     const p = this.p;
     if (k.type === 'nanite') this.addXp(1);
-    else if (k.type === 'hull') { p.hull = Math.min(p.maxHull, p.hull + 25); this.msg('船体 +25', '#7dff9a'); }
+    else if (k.type === 'hull') { p.hull = Math.min(p.maxHull, p.hull + 50); this.msg('船体 +50', '#7dff9a'); }
     else this.gainWeapon(k.weapon);
     this.emit('pickup', { t: k.type });
   }
