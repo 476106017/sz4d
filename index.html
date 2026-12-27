@@ -11,7 +11,7 @@ button{font-family:inherit;font-size:15px;font-weight:600;color:#eafaff;backgrou
 .pri{background:#e07c1f;border-color:#ffab5c;color:#160a00;font-size:18px;padding:12px 30px}.pri:hover:not(:disabled){background:#ff9a3d}
 input[type=text]{font-family:inherit;font-size:15px;background:#0b1a26;border:1px solid #2a4b60;color:#fff;padding:10px;width:150px}
 .keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:6px 28px;font-size:14px;color:#a9c4d2;margin-top:10px}.keys b{display:inline-block;min-width:112px;color:#fff;font-weight:600}.o b{color:#ffb36a}
-.two{display:grid;grid-template-columns:1.1fr 1fr;gap:22px}@media(max-width:820px){.two{grid-template-columns:1fr}}#map{width:100%;height:400px;background:#081420;border:1px solid #1d3a4d;cursor:grab}
+.two{display:grid;grid-template-columns:1.1fr 1fr;gap:22px}@media(max-width:820px){.two{grid-template-columns:1fr}}#map{width:100%;height:400px;background:#081420;border:1px solid #1d3a4d;cursor:grab;touch-action:none}#map:active{cursor:grabbing}
 #inv{display:grid;gap:7px;margin-bottom:10px;max-height:440px;overflow:auto}.gun{border-left:4px solid var(--c);background:#0d1f2d;padding:7px 11px;display:grid;grid-template-columns:1fr auto;font-size:13px;color:#a9c4d2}.gun b{color:var(--c);font-size:15px}.gun i{font-style:normal}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:20px}.card{display:block;text-align:left;padding:20px 22px;border-top:4px solid var(--c)}.card i,.card em{font-style:normal;font-size:13px;color:var(--c)}.card em{display:block;margin:-4px 0 8px;color:#fff}.card b{display:block;font-size:20px;margin-bottom:8px}.card span{color:#b7d4e2;font-weight:400;font-size:14px}
 #err{display:none;position:fixed;inset:auto 0 0 0;background:#7a1c14;padding:12px;white-space:pre-wrap;z-index:9}
@@ -25,7 +25,7 @@ input[type=text]{font-family:inherit;font-size:15px;background:#0b1a26;border:1p
 </div></div>
 <div class="panel" id="load"><div class="box" style="text-align:center"><h2>正在展开超胞……</h2></div></div>
 <div class="panel" id="pause"><div class="box"><div class="row" style="margin-top:0"><h2 style="margin:0 auto 0 0">暂停</h2><button class="pri" id="resume">继续 (Tab)</button><button id="quit">放弃任务</button></div>
-<div class="two"><div><h3>四维地图（拖动旋转）</h3><canvas id="map"></canvas><div class="row"><label>灵敏度 <input type="range" id="sens" min=".3" max="2.5" step=".05"></label><label><input type="checkbox" id="invy"> 反转 Y 轴</label></div></div>
+<div class="two"><div><h3>四维地图（拖动自由旋转，双击复位）</h3><canvas id="map"></canvas><div class="row"><label>灵敏度 <input type="range" id="sens" min=".3" max="2.5" step=".05"></label><label><input type="checkbox" id="invy"> 反转 Y 轴</label></div></div>
 <div><h3>武器与被动 · 等级 <span id="lv"></span></h3><div id="inv"></div></div></div></div></div>
 <div class="panel" id="upgrade"><div class="box"><h2 id="cardhead"></h2><p id="cardsub"></p><div class="cards" id="ups"></div></div></div>
 <div class="panel" id="dead"><div class="box"><h2 style="color:#ff6a4d">飞船损毁</h2><p id="deadinfo"></p><div class="row"><button class="pri" id="again">再次出击</button></div></div></div>

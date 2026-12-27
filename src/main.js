@@ -2,7 +2,7 @@
 // ───────── 输入、界面、主循环 ─────────
 const $ = id => document.getElementById(id);
 const view = $('view'), hud = new Hud($('hud')), snd = new Sound();
-let R, G = null, mode = 'title', sens = +(localStorage.sz4dSens || 1), invert = localStorage.sz4dInv === '1', pip = true, morph = 0, hurtFx = 0, cards = [], cardT = 0, mapRot = 0, busy = false;
+let R, G = null, mode = 'title', sens = +(localStorage.sz4dSens || 1), invert = localStorage.sz4dInv === '1', pip = true, morph = 0, hurtFx = 0, cards = [], cardT = 0, busy = false;
 const keys = {}, acc = { yaw: 0, pitch: 0, ta: 0, tilt: 0, wheel: 0 }, once = {}, btn = {};
 try { R = new Renderer(view); } catch (e) { $('err').textContent = '渲染初始化失败：' + e.message; $('err').style.display = 'block'; throw e; }
 
@@ -95,7 +95,9 @@ $('go').onclick = () => start($('seed').value.trim() ? [...$('seed').value.trim(
 $('resume').onclick = play; $('again').onclick = $('again2').onclick = () => start(); $('quit').onclick = () => { mode = 'title'; G = null; titleInfo(); show('title'); };
 $('endless').onclick = nextSector; $('ups').onclick = e => { const b = e.target.closest('.card'); if (b) pick(+b.dataset.i); };
 $('sens').value = sens; $('sens').oninput = e => { sens = +e.target.value; localStorage.sz4dSens = sens; }; $('invy').checked = invert; $('invy').onchange = e => { invert = e.target.checked; localStorage.sz4dInv = invert ? '1' : '0'; };
-$('map').onmousemove = e => { if (e.buttons) mapRot += e.movementX * .01; };
+$('map').onpointerdown = e => { try { $('map').setPointerCapture(e.pointerId); } catch (_) { } };
+$('map').onpointermove = e => { if (e.buttons) hud.turnMap(e.movementX * .009, e.movementY * .009); };
+$('map').ondblclick = () => hud.resetMap();
 
 let last = performance.now(), slow = 0, ema = 16, trial = null, adapt = true;
 function frame(now) {
@@ -123,6 +125,6 @@ function tick(dt, ms = 16) {
   const live = mode === 'play', rects = hud.pipRects().map(r => ({ x: r.x * dpr, y: r.y * dpr, w: r.w * dpr, h: r.h * dpr }));
   R.render(G, W, H, { pip: pip && live, pipRects: rects, hurt: hurtFx, morph });
   if (live) hud.draw(G, R.fov, { pip, dt, hint: hintI < HINTS.length ? `${HINTS[hintI][0]}` : '' }); else hud.x.clearRect(0, 0, W, H);
-  if (mode === 'pause') hud.map($('map'), G, mapRot);
+  if (mode === 'pause') hud.map($('map'), G);
 }
 titleInfo(); show('title'); requestAnimationFrame(frame);
