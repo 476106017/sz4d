@@ -30,7 +30,7 @@ class Game {
     this.level = new Level(this.seed, this.depth);
     const L = this.level, p = this.p, rng = L.rng;
     this.enemies = []; this.bullets = []; this.pickups = []; this.parts = []; this.beams = []; this.lights = []; this.strikes = []; this.blasts = []; this.hard = null;
-    this.portal = null; this.field = null; this.guideField = null; this.guideKey = ''; this.guide = null; this.trail = [];
+    this.portal = null; this.field = null; this.guideField = null; this.guideKey = ''; this.guide = null; this.trail = []; this.guideOpen = false; this.goalDist = 0; this.curAnchor = null;
     this.fieldT = 0; this.guideT = 0; this.lock = null; this.shake = 0; this.hurts = []; this.nearRoom = L.start;
     p.pos = L.start.c.map(v => v + .5); p.vel = [0, 0, 0, 0]; p.f = Frame.identity(); p.turn = p.snap = null;
     p.shield = p.maxShield; p.wheel = 0; if (this.depth > 1) p.hull = Math.min(p.maxHull, p.hull + 30);
@@ -297,19 +297,24 @@ class Game {
     if (this.fieldT <= 0) { this.fieldT = .45; this.field = this.level.flow(this.field, this.p.pos, 20); }
     // 导航：到当前目标的 4D 最短路径
     const o = this.objective(); this.goal = o;
+    if (!this.guideOpen) { // 先自由探索：探明一半房间，或摧毁全部相位锚后才开启导航
+      if (this.explored() < this.exploreGoal() && !this.coreOpen()) return;
+      this.guideOpen = true; this.emit('guide', {}); this.msg('导航已校准：跟着光点与 ◇ 前往目标（N 开关）', '#6dffc4');
+    }
     if (o && o.key !== this.guideKey) { this.guideKey = o.key; this.guideField = this.level.flow(this.guideField, o.pos); this.guideT = 0; }
     if (this.guideT <= 0 && o) {
-      this.guideT = .12; this.trail = [];
-      let i = this.level.idxOf(this.p.pos);
-      this.goalDist = this.guideField.d[i]; this.guide = null;
-      for (let k = 0; k < 26; k++) {
-        i = this.level.next(this.guideField, i); if (i < 0) break;
-        const c = this.level.centerOf(i); this.trail.push(c);
-      }
-      for (const c of this.trail) if (this.level.los(this.p.pos, c)) this.guide = c;
+      this.guideT = .12; this.goalDist = this.guideField.d[this.level.idxOf(this.p.pos)];
+      const r = this.route(this.guideField); this.trail = r.trail; this.guide = r.guide;
       if (V.dist(this.p.pos, o.pos) < 9 && this.level.los(this.p.pos, o.pos)) this.guide = o.pos;
-      if (!this.guide && this.trail.length) this.guide = this.trail[0];
     }
+  }
+  explored() { return this.level.rooms.filter(r => r.visited).length; }
+  exploreGoal() { return Math.ceil(this.level.rooms.length / 2); }
+  route(field) { // 沿距离场取接下来的路径，以及其中最远的可直视点
+    const trail = []; let i = this.level.idxOf(this.p.pos), guide = null;
+    for (let k = 0; k < 26; k++) { i = this.level.next(field, i); if (i < 0) break; trail.push(this.level.centerOf(i)); }
+    for (const c of trail) if (this.level.los(this.p.pos, c)) guide = c;
+    return { trail, guide: guide || trail[0] || null };
   }
   objective() {
     if (this.portal) return { key: 'portal', pos: this.portal.pos, name: '进入传送门' };

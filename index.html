@@ -18,10 +18,10 @@ input[type=text]{font-family:inherit;font-size:15px;background:#0b1a26;border:1p
 </style></head><body>
 <canvas id="view"></canvas><canvas id="hud"></canvas>
 <div class="panel" id="title"><div class="box"><h1><small>SUBLEVEL 4D</small>超胞零层</h1>
-<p style="margin-top:14px">反应堆埋在一座四维地牢里。你的飞船能朝四个互相垂直的方向飞行，但眼睛只能看见其中一个三维切片。转动切片，找到通往 ANA 与 KATA 的走廊，摧毁相位锚和反应堆，然后撤离。死亡即重来。</p>
+<p style="margin-top:14px">反应堆埋在一座四维地牢里。你的飞船能朝四个互相垂直的方向飞行，但眼睛只能看见其中一个三维切片。起初没有导航，到处是岔路：转动切片，自己找出通往 ANA 与 KATA 的走廊。探明一半房间后导航才会校准。摧毁相位锚和反应堆，然后撤离。死亡即重来。</p>
 <div class="row"><button class="pri" id="go">出击</button><input type="text" id="seed" placeholder="种子（可留空）" aria-label="关卡种子"><span id="best"></span></div>
 <h3>移动</h3><div class="keys"><div><b>鼠标</b>转向</div><div><b>W A S D</b>前后左右</div><div><b>空格 / C</b>上升 / 下降</div><div><b>Shift</b>加力</div><div><b>Q / E</b>滚转</div><div><b>自动开火</b>不用按键</div></div>
-<h3 style="margin-top:16px">四维与锁定</h3><div class="keys o"><div><b>右键 + E / Q</b>沿 ANA / KATA 移动</div><div><b>滚轮</b>视野转向第四维</div><div><b>中键</b>锁定敌人或掉落物并跟踪</div><div><b>X / Z</b>一键转 90° 面向 ANA / KATA</div><div><b>右键 + 拖动</b>自由旋转第四维</div><div><b>按住 V</b>转向导航点所在切片</div><div><b>G</b>姿态对齐网格</div><div><b>Tab</b>暂停、地图与武器</div><div><b>N / B / M / H</b>导航 / 小窗 / 声音 / 跳过引导</div></div>
+<h3 style="margin-top:16px">四维与锁定</h3><div class="keys o"><div><b>右键 + E / Q</b>沿 ANA / KATA 移动</div><div><b>滚轮</b>视野转向第四维</div><div><b>中键</b>锁定敌人或掉落物并跟踪</div><div><b>X / Z</b>一键转 90° 面向 ANA / KATA</div><div><b>右键 + 拖动</b>自由旋转第四维</div><div><b>按住 V</b>转向导航点（导航开启后）</div><div><b>G</b>姿态对齐网格</div><div><b>Tab</b>暂停、地图与武器</div><div><b>N / B / M / H</b>导航 / 小窗 / 声音 / 跳过引导</div></div>
 </div></div>
 <div class="panel" id="load"><div class="box" style="text-align:center"><h2>正在展开超胞……</h2></div></div>
 <div class="panel" id="pause"><div class="box"><div class="row" style="margin-top:0"><h2 style="margin:0 auto 0 0">暂停</h2><button class="pri" id="resume">继续 (Tab)</button><button id="quit">放弃任务</button></div>

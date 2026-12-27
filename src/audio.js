@@ -36,7 +36,7 @@ class Sound {
       case 'lock': this.tone(900, 900, .05, 'square', .06); this.tone(1350, 1350, .08, 'square', .06, .06); break;
       case 'unlock': this.tone(700, 420, .1, 'square', .05); break;
       case 'coredead': this.noise(2.5, 3000, 40, .8); this.tone(80, 20, 2.2, 'sawtooth', .4); break;
-      case 'portal': case 'levelup': [440, 554, 659, 880].forEach((f, i) => this.tone(f, f, .3, 'triangle', .12, i * .08)); break;
+      case 'portal': case 'levelup': case 'guide': [440, 554, 659, 880].forEach((f, i) => this.tone(f, f, .3, 'triangle', .12, i * .08)); break;
       case 'dead': this.tone(300, 30, 1.6, 'sawtooth', .3); this.noise(1.5, 2000, 50, .5); break;
     }
   }

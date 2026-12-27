@@ -94,10 +94,15 @@ class Hud {
       c.strokeStyle = 'rgba(255,255,255,.4)'; c.beginPath(); c.moveTo(r.x + r.w / 2 - 4, r.y + r.h / 2); c.lineTo(r.x + r.w / 2 + 4, r.y + r.h / 2); c.moveTo(r.x + r.w / 2, r.y + r.h / 2 - 4); c.lineTo(r.x + r.w / 2, r.y + r.h / 2 + 4); c.stroke();
     });
     // 顶部目标
-    if (g.goal) this.text(`扇区 ${g.depth}   ${g.goal.name}` + (g.goalDist > 0 ? `   路程 ${g.goalDist}` : ''), cx, 26, 14, C_UI, 'center', 600);
+    if (g.goal) this.text(`扇区 ${g.depth}   ${g.goal.name}` + (g.guideOpen && g.goalDist > 0 ? `   路程 ${g.goalDist}` : ''), cx, 26, 14, C_UI, 'center', 600);
+    if (!g.guideOpen) { // 探索进度
+      const n = g.exploreGoal(), k = Math.min(g.explored(), n), w = 13, x0 = cx - n * w / 2;
+      for (let i = 0; i < n; i++) { c.fillStyle = i < k ? C_OK : 'rgba(120,150,165,.45)'; c.fillRect(x0 + i * w, 36, w - 3, 4); }
+      this.text(`自由探索  ${k}/${n} 个房间后开启导航`, cx, 55, 12, 'rgba(200,225,235,.85)', 'center');
+    }
     if (g.goal && g.goal.key === 'core' && V.dist(g.coreE.pos, p.pos) < 16) { c.fillStyle = 'rgba(0,0,0,.5)'; c.fillRect(cx - 150, 36, 300, 7); c.fillStyle = '#ff5a35'; c.fillRect(cx - 150, 36, 300 * g.coreE.hp / g.coreE.max, 7); }
     // 消息
-    this.msgs = this.msgs.filter(m => m.t > 0); this.msgs.slice(-4).forEach((m, i, a) => { m.t -= ui.dt; c.globalAlpha = Math.min(1, m.t); this.text(m.text, cx, 62 + i * 21, 15, m.color || '#fff', 'center', 600); c.globalAlpha = 1; });
+    this.msgs = this.msgs.filter(m => m.t > 0); this.msgs.slice(-4).forEach((m, i, a) => { m.t -= ui.dt; c.globalAlpha = Math.min(1, m.t); this.text(m.text, cx, (g.guideOpen ? 62 : 80) + i * 21, 15, m.color || '#fff', 'center', 600); c.globalAlpha = 1; });
     if (ui.hint) { c.font = `600 16px ${FONT}`; const tw = c.measureText(ui.hint).width; c.shadowBlur = 0; c.fillStyle = 'rgba(6,16,26,.78)'; c.fillRect(cx - tw / 2 - 16, H * .74 - 22, tw + 32, 34); c.fillStyle = C_ANA; c.fillRect(cx - tw / 2 - 16, H * .74 - 22, 3, 34); this.text(ui.hint, cx, H * .74 + 1, 16, '#fff', 'center', 600); }
     c.shadowBlur = 0;
   }
@@ -124,7 +129,7 @@ class Hud {
     c.setLineDash([]); c.globalAlpha = 1; c.textAlign = 'center';
     for (const r of L.rooms.filter(known)) {
       const q = pj(r.c.map(v => v + .5)), s = 11; c.fillStyle = r.visited ? 'rgba(20,40,55,.95)' : 'rgba(20,25,30,.9)'; c.strokeStyle = col(q.a); c.globalAlpha = r.visited ? 1 : .55; c.lineWidth = 2; c.fillRect(q.x - s, q.y - s, s * 2, s * 2); c.strokeRect(q.x - s, q.y - s, s * 2, s * 2);
-      const an = L.anchorRooms.includes(r) && g.anchors.some(a => a.hp > 0 && a.room === r), t = r === L.core ? '堆' : an ? '锚' : r === L.start ? '始' : r.visited ? '' : '?'; c.font = `600 12px ${FONT}`; c.fillStyle = r === L.core ? '#ff7a5a' : an ? '#5ff0ff' : '#dfe'; c.fillText(t, q.x, q.y + 4); c.globalAlpha = 1;
+      const an = L.anchorRooms.includes(r) && g.anchors.some(a => a.hp > 0 && a.room === r), seen = r.visited || g.guideOpen, t = !seen ? '?' : r === L.core ? '堆' : an ? '锚' : r === L.start ? '始' : r.visited ? '' : '?'; c.font = `600 12px ${FONT}`; c.fillStyle = !seen ? '#dfe' : r === L.core ? '#ff7a5a' : an ? '#5ff0ff' : '#dfe'; c.fillText(t, q.x, q.y + 4); c.globalAlpha = 1;
     }
     c.fillStyle = C_OK; c.beginPath(); c.arc(W / 2, H / 2, 5, 0, 7); c.fill();
     c.textAlign = 'left'; c.font = `12px ${FONT}`; c.fillStyle = C_ANA; c.fillText('■ 在 ANA 侧', 12, H - 12); c.fillStyle = C_KATA; c.fillText('■ 在 KATA 侧', 96, H - 12); c.fillStyle = '#c8f5ff'; c.fillText('■ 同一切片   虚线＝穿越第四维的走廊', 186, H - 12);

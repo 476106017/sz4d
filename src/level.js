@@ -32,7 +32,7 @@ class Level {
   }
 
   _layout() {
-    const rng = this.rng, want = Math.min(7 + this.depth * 2, 15), boxes = [];
+    const rng = this.rng, want = Math.min(11 + this.depth * 2, 19), boxes = [];
     const clash = (c, h, m, skip) => boxes.some(b => b !== skip && [0, 1, 2, 3].every(i => Math.abs(b.c[i] - c[i]) <= b.h[i] + h[i] + m));
     const add = (c, h, parent, axis, sign) => {
       const r = { id: this.rooms.length, c, h, parent, axis, sign, links: [], hops: parent ? parent.hops + 1 : 0, visited: false, shape: 'box' };
@@ -44,11 +44,10 @@ class Level {
     add([24, 24, 16, 22], [3, 3, 4, 3], null);
     for (let tries = 0; tries < 6000 && this.rooms.length < want; tries++) {
       const n = this.rooms.length;
-      // 前两条走廊固定：先往前(z)，再往 ana(w)，让新手先学会第四轴
-      let parent = n === 1 ? this.rooms[0] : n === 2 ? this.rooms[1] : this.rooms[rng() < 0.55 ? n - 1 : this.ri(0, n - 1)];
-      if (tries > 300 && n > 2) parent = this.rooms[this.ri(0, n - 1)];
-      let axis = n === 1 ? 2 : n === 2 ? 3 : rng() < 0.36 ? 3 : this.ri(0, 2);
-      const sign = n === 1 ? 1 : n === 2 ? (tries % 2 ? 1 : -1) : rng() < 0.5 ? -1 : 1;
+      // 起点先开三个岔口：前方(z)、第四维(w)、侧面(x/y)；之后优先往已有岔路的房间上加，形成枢纽
+      let parent = n <= 3 ? this.rooms[0] : this._branchParent();
+      let axis = n === 1 ? 2 : n === 2 ? 3 : n === 3 ? this.ri(0, 1) : rng() < 0.34 ? 3 : this.ri(0, 2);
+      const sign = n === 1 ? 1 : rng() < 0.5 ? -1 : 1;
       const h = [0, 0, 0, 0].map(() => this.ri(3, 4)), len = this.ri(3, 5);
       const c = parent.c.map((v, i) => i === axis ? v + sign * (parent.h[i] + h[i] + len + 1) : v + this.ri(-2, 2));
       if (c.some((v, i) => v - h[i] < 2 || v + h[i] > N - 3)) continue;
@@ -63,6 +62,7 @@ class Level {
       this.links.push({ a: parent, b: r, axis, lane });
       parent.links.push(r); r.links.push(parent);
     }
+    this._loops();
     // 反应堆在最深的房间；相位锚优先放在其余死胡同
     this.start = this.rooms[0];
     this.core = this.rooms.slice(1).sort((p, q) => q.hops - p.hops || p.links.length - q.links.length)[0];
@@ -72,6 +72,38 @@ class Level {
     this.anchorRooms = rest.slice(0, Math.min(1 + Math.floor((this.depth + 1) / 2), 3));
     this.treasure = rest.filter(r => !this.anchorRooms.includes(r) && r.links.length === 1);
     if (this.depth === 1 && this.rooms[1] !== this.core && !this.treasure.includes(this.rooms[1])) this.treasure.push(this.rooms[1]);
+  }
+
+  _branchParent() { // 枢纽最多 5 个出口；深处的末端房间也有机会继续延伸
+    const w = this.rooms.map(r => [0, 1.1, 1.7, 1.5, .9][r.links.length] || (r.links.length ? 0 : 1)); // 按出口数加权
+    let x = this.rng() * w.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < w.length; i++) if ((x -= w[i]) <= 0) return this.rooms[i];
+    return this.rooms[this.rooms.length - 1];
+  }
+  // 给正对着的房间补直通走廊，形成环路；然后重算离起点的步数
+  _loops() {
+    const R = this.rooms, cand = [];
+    for (const a of R) for (const b of R) for (let ax = 0; ax < 4; ax++) {
+      const gap = b.c[ax] - b.h[ax] - a.c[ax] - a.h[ax] - 1; // b 在 a 的 +ax 侧
+      if (a === b || gap < 2 || gap > 16 || a.links.includes(b) || Math.abs(a.hops - b.hops) > 2) continue;
+      const lane = [0, 0, 0, 0]; let ok = true;
+      for (let i = 0; i < 4; i++) if (i !== ax) {
+        const lo = Math.max(a.c[i] - 2, b.c[i] - 2), hi = Math.min(a.c[i] + 2, b.c[i] + 2);
+        if (lo > hi) { ok = false; break; } lane[i] = Math.round((lo + hi) / 2);
+      }
+      if (ok) cand.push({ a, b, axis: ax, lane, gap });
+    }
+    cand.sort((p, q) => p.gap - q.gap);
+    let left = 2 + this.depth;
+    for (const l of cand) {
+      if (!left || l.a.links.length > 4 || l.b.links.length > 4 || l.a.links.includes(l.b)) continue;
+      const tc = l.lane.slice(), th = [1, 1, 1, 1]; tc[l.axis] = l.a.c[l.axis] + l.a.h[l.axis] + (l.gap + 1) / 2; th[l.axis] = (l.gap - 1) / 2;
+      if (R.some(r => r !== l.a && r !== l.b && [0, 1, 2, 3].every(i => Math.abs(r.c[i] - tc[i]) <= r.h[i] + th[i] + 1))) continue;
+      this.links.push({ a: l.a, b: l.b, axis: l.axis, lane: l.lane, loop: true }); l.a.links.push(l.b); l.b.links.push(l.a); left--;
+    }
+    for (const r of R) r.hops = -1;
+    const q = [R[0]]; R[0].hops = 0;
+    for (const r of q) for (const n of r.links) if (n.hops < 0) { n.hops = r.hops + 1; q.push(n); }
   }
 
   _box(c, h, fn) {
