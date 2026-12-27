@@ -10,8 +10,8 @@ try { R = new Renderer(view); } catch (e) { $('err').textContent = '渲染初始
 const HINTS = [
   ['移动鼠标转向，WASD 平移，空格 / C 升降，Q / E 滚转，Shift 加力', g => g.moved3 > 2.2],
   ['按住鼠标右键再按 E / Q，沿第四维 ANA / KATA 移动——看墙壁如何变形，右侧标尺显示你在第四轴的位置', g => g.movedA > 1.6],
-  ['滚动滚轮，把视野转向第四维——转满 90° 就面向小窗里的那个世界（X / Z 可一键转到位）', g => g.turnedA > 1.2 || g.quickN > 0],
-  ['自由探索吧：到处是岔路，有些洞口只在 ANA / KATA 小窗里看得见。迷失方向按 G 对齐，Tab 看地图', g => g.explored() > 2],
+  ['滚动滚轮，把视野转向第四维——偏红＝在 ANA 侧，偏蓝＝在 KATA 侧，越远越透明（X / Z 可一键转 90°）', g => g.turnedA > 1.2 || g.quickN > 0],
+  ['自由探索吧：到处是岔路，有些洞口只在 ANA / KATA 小窗里看得见。黄线是你走过的轨迹，Tab 看地图', g => g.explored() > 2],
   ['武器会自动开火。按鼠标中键锁定敌人或掉落物，镜头会自动跟踪它，包括切片外的线框“幽灵”', g => !!g.hard || g.kills > 2],
   ['拾取晶体升级，三选一；捡到发光的武器会直接获得或升级它', g => g.p.lv > 1],
 ];
@@ -81,7 +81,7 @@ addEventListener('keydown', e => {
   if (mode === 'play' || mode === 'cards') keys[e.code] = true;
   const d = /^(?:Digit|Numpad)([1-3])$/.exec(e.code); if (d) pick(+d[1] - 1);
   if (mode !== 'play') return;
-  ({ KeyX: () => { once.quick = 1; }, KeyZ: () => { once.quick = -1; }, KeyG: () => { once.level = true; }, KeyN: () => { G.guideOn = !G.guideOn; }, KeyB: () => { pip = !pip; }, KeyM: () => { snd.on = !snd.on; hud.msgs.push({ text: snd.on ? '声音：开' : '声音：关', t: 2 }); }, KeyH: () => { hintI = 99; localStorage.sz4dHints2 = 'done'; } })[e.code]?.();
+  ({ KeyX: () => { once.quick = 1; }, KeyZ: () => { once.quick = -1; }, KeyG: () => { once.level = true; }, KeyN: () => { G.guideOn = !G.guideOn; }, KeyT: () => { G.pathOn = !G.pathOn; }, KeyB: () => { pip = !pip; }, KeyM: () => { snd.on = !snd.on; hud.msgs.push({ text: snd.on ? '声音：开' : '声音：关', t: 2 }); }, KeyH: () => { hintI = 99; localStorage.sz4dHints2 = 'done'; } })[e.code]?.();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('mousemove', e => { if (mode !== 'play') return; const x = clamp(e.movementX, -250, 250), y = clamp(e.movementY, -250, 250); if (btn[2]) { acc.ta += x; acc.tilt += y; } else { acc.yaw += x; acc.pitch += y; } });

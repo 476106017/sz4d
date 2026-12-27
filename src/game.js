@@ -14,7 +14,7 @@ class Game {
   constructor(seed = (Math.random() * 1e9) | 0) {
     this.seed = seed; this.depth = 0; this.score = 0; this.kills = 0; this.time = 0;
     this.state = 'play'; this.events = [];
-    this.guideOn = true; this.pending = 0;
+    this.guideOn = true; this.pathOn = true; this.pending = 0;
     this.p = {
       pos: [0, 0, 0, 0], vel: [0, 0, 0, 0], f: Frame.identity(), hull: 100, maxHull: 100, shield: 50, maxShield: 50, shieldRegen: 9, shieldDelay: 0,
       boost: 1, speed: 6.6, dmgMul: 1, cdMul: 1, areaMul: 1, gimbal: .9, magnet: 1,
@@ -29,6 +29,7 @@ class Game {
     this.depth++;
     this.level = new Level(this.seed, this.depth);
     const L = this.level, p = this.p, rng = L.rng;
+    this.path = { pts: [], edges: [], at: new Map(), has: new Set(), last: -1 };
     this.enemies = []; this.bullets = []; this.pickups = []; this.parts = []; this.beams = []; this.lights = []; this.strikes = []; this.blasts = []; this.hard = null;
     this.portal = null; this.field = null; this.guideField = null; this.guideKey = ''; this.guide = null; this.trail = []; this.guideOpen = false; this.goalDist = 0; this.curAnchor = null;
     this.fieldT = 0; this.guideT = 0; this.lock = null; this.shake = 0; this.hurts = []; this.nearRoom = L.start;
@@ -159,9 +160,19 @@ class Game {
     p.vel = V.mul(p.vel, Math.exp(-drag * dt));
     const steps = Math.ceil(V.len(p.vel) * dt / .25) || 1;
     for (let i = 0; i < steps; i++) { p.pos = V.mad(p.pos, p.vel, dt / steps); this.level.collide(p.pos, PR, p.vel); }
+    this.track4();
     const r = this.level.roomAt(p.pos);
     if (r) { this.nearRoom = r; if (!r.visited) { r.visited = true; this.emit('room', { r }); } }
     p.shieldDelay -= dt; if (p.shieldDelay <= 0) p.shield = Math.min(p.maxShield, p.shield + p.shieldRegen * dt);
+  }
+  // 飞行轨迹：每个体素最多一个点，走回头路会并入旧点，所以是一张图而不是越缠越乱的线
+  track4() {
+    const P = this.path, pos = this.p.pos, last = P.pts[P.last];
+    if (last && V.dist(last, pos) < .75) return;
+    const cell = this.level.idxOf(pos); let i = P.at.get(cell);
+    if (i === undefined) { i = P.pts.length; P.pts.push(pos.slice()); P.at.set(cell, i); }
+    if (last && i !== P.last) { const k = Math.min(i, P.last) * 65536 + Math.max(i, P.last); if (!P.has.has(k)) { P.has.add(k); P.edges.push([P.last, i]); } }
+    P.last = i;
   }
   // 万向节锁定：准星附近（按投影位置）且 ana 夹角在允许范围内的目标
   updateLock() {
@@ -391,7 +402,7 @@ class Game {
     this.shot(e, V.norm(V.mad(V.norm(V.sub(aim, e.pos)), V.rand(), err * Math.random() * 1.5)), e.d.bspd);
   }
   shot(e, dir, speed) {
-    this.bullets.push({ pos: V.mad(e.pos, dir, e.d.r * .8), vel: V.mul(dir, speed), r: .17, dmg: e.d.dmg * (1 + (this.depth - 1) * .12), mine: false, life: 5, color: e.type === 'stalker' ? [.8, .3, 1] : [1, .32, .16], src: e.pos.slice(), bounce: 0, pierce: 0 });
+    this.bullets.push({ pos: V.mad(e.pos, dir, e.d.r * .8), vel: V.mul(dir, speed), r: .17, dmg: e.d.dmg * (1 + (this.depth - 1) * .12), mine: false, life: 5, color: e.type === 'stalker' ? [.8, .3, 1] : [1, .62, .12], src: e.pos.slice(), bounce: 0, pierce: 0 });
   }
   separate() {
     const E = this.enemies;
@@ -486,6 +497,7 @@ class Game {
   updatePickups(dt) {
     const p = this.p, keep = [];
     for (const k of this.pickups) {
+      if ((k.lt = (k.lt || Math.random() * .2) - dt) <= 0) { k.lt = .2; k.los = V.dist(k.pos, p.pos) < 26 && this.level.los(p.pos, k.pos); }
       k.t += dt; Frame.turn(k.f, 'R', 'F', dt * 1.5); Frame.turn(k.f, 'U', 'A', dt * .4);
       const need = this.wants(k);
       const d = V.sub(p.pos, k.pos), l = V.len(d), R = (k.type === 'nanite' ? 4.5 : 2.8) * p.magnet;

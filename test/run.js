@@ -104,7 +104,13 @@ function bot(seed, levels, god) {
     still = V.dist(before, p.pos) > .02 && g.guideOpen || g.explored() !== seen || g.enemies.length !== foesN ? 0 : still + 1;
     const tot = p.hull + p.shield; if (tot < lastHull) dmgTaken += lastHull - tot; lastHull = tot;
     if (g.state === 'dead') return { ok: false, depth: g.depth, t: t / 60 | 0, lv: p.lv, dmgTaken: dmgTaken | 0 };
-    if (g.state !== 'play') { log.push(t / 60 | 0); g.state = 'play'; if (g.depth === levels) return { ok: true, log, unlock: unlock.join(' '), kills: g.kills, lv: p.lv, w: p.weapons.map(w => w.id + w.lv).join(' '), dmgTaken: dmgTaken | 0 }; g.nextLevel(); }
+    if (g.state !== 'play') { log.push(t / 60 | 0);
+      { // 轨迹：全部连通、从起点开始、不进墙、相邻点不跳跃
+        const P = g.path, adj = P.pts.map(() => []); for (const [a, b] of P.edges) { adj[a].push(b); adj[b].push(a); assert(V.dist(P.pts[a], P.pts[b]) < 2.6, '轨迹跳跃'); }
+        const seen = new Set([0]); for (const i of seen) for (const j of adj[i]) seen.add(j);
+        assert(P.pts.length > 40 && seen.size === P.pts.length, '轨迹断开'); assert(P.pts.every(q => !g.level.solidAt(q))); assert(V.dist(P.pts[0], g.level.start.c.map(v => v + .5)) < 1.5);
+      }
+ g.state = 'play'; if (g.depth === levels) return { ok: true, log, unlock: unlock.join(' '), kills: g.kills, lv: p.lv, w: p.weapons.map(w => w.id + w.lv).join(' '), dmgTaken: dmgTaken | 0 }; g.nextLevel(); }
     g.events.length = 0;
   }
   return { ok: false, timeout: true, depth: g.depth, goal: g.goal && g.goal.name, dist: g.goalDist, dbg: { way: way && g.local(way).map(v => +v.toFixed(2)), vel: g.p.vel.map(v => +v.toFixed(2)), xr: xr && [xr.id, xr.visited], path: xf && g.route(xf).trail.slice(0, 4), pos: g.p.pos.map(v => +v.toFixed(2)), guide: g.guide && g.local(g.guide).map(v => +v.toFixed(2)), lock: g.lock && g.lock.type, foes: g.enemies.filter(e => e.alert).map(e => [e.type, e.los, +V.dist(e.pos, g.p.pos).toFixed(1), e.hp | 0]) } };

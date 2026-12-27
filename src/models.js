@@ -84,13 +84,13 @@ function buildModel(parts) {
 }
 const pods = (r, s, c, axes = [0, 1, 2, 3]) => axes.flatMap(a => [1, -1].map(sg => { const at = [0, 0, 0, 0]; at[a] = sg * r; return { p: 'cell8', s, c, at, noWire: true }; }));
 const Models = {
-  drone: buildModel([{ p: 'cell16', s: .62, c: [.75, .2, .16] }, ...pods(.5, .22, [.3, .3, .36], [0, 3]), { p: 'cell16', s: [.2, .2, .75, .2], c: [1, .5, .2], glow: 1.2, noWire: true }]),
+  drone: buildModel([{ p: 'cell16', s: .62, c: [.62, .64, .68] }, ...pods(.5, .22, [.3, .3, .36], [0, 3]), { p: 'cell16', s: [.2, .2, .75, .2], c: [1, .5, .2], glow: 1.2, noWire: true }]),
   kamikaze: buildModel([{ p: 'cell5', s: .62, c: [.9, .65, .1], glow: .25 }, { p: 'cell16', s: .3, c: [1, .9, .3], glow: 1.5, noWire: true }]),
   turret: buildModel([{ p: 'cell8', s: .85, c: [.42, .45, .55] }, ...pods(.55, .3, [.8, .25, .5]).map(q => ({ ...q, glow: .5 }))]),
   heavy: buildModel([{ p: 'cell24', s: .95, c: [.36, .42, .3] }, ...pods(.85, .32, [.95, .5, .12]).map(q => ({ ...q, glow: .6 }))]),
   stalker: buildModel([{ p: 'cell16', s: [.35, .35, .9, .7], c: [.4, .2, .8], glow: .15 }, { p: 'cell5', s: .4, c: [.8, .4, 1], glow: 1, noWire: true }]),
   anchor: buildModel([{ p: 'cell24', s: .55, c: [.12, .6, .75], glow: .7 }, ...pods(.85, .4, [.5, .55, .65])]),
-  core: buildModel([{ p: 'cell600', s: 1.5, c: [.9, .18, .1], glow: .35 }, ...pods(1.62, .5, [.35, .33, .38])]),
+  core: buildModel([{ p: 'cell600', s: 1.5, c: [.95, .55, .12], glow: .35 }, ...pods(1.62, .5, [.35, .33, .38])]),
   portal: buildModel([{ p: 'cell24', s: 1.1, c: [.15, .7, .5], glow: .6 }]),
   hull: buildModel([{ p: 'cell8', s: [.34, .12, .12, .3], c: [.2, 1, .4], glow: .8 }, { p: 'cell8', s: [.12, .34, .12, .3], c: [.2, 1, .4], glow: .8, noWire: true }]),
   missile: buildModel([{ p: 'cell16', s: [.13, .13, .36, .3], c: [1, .55, .15], glow: .7 }]),

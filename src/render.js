@@ -69,10 +69,11 @@ const VS_MESH = `#version 300 es
 layout(location=0) in vec3 a; layout(location=1) in vec3 n; layout(location=2) in vec4 c; out vec3 vp,vn; out vec4 vc; ${PROJ}
 void main(){ vp=a; vn=n; vc=c; gl_Position=proj(a); }`;
 const FS_MESH = `#version 300 es
-precision highp float; in vec3 vp,vn; in vec4 vc; out vec4 o; uniform vec3 uFog;
-void main(){ vec3 n=normalize(vn), v=normalize(-vp); float d=length(vp), k=max(0.,dot(n,v)); vec3 h=normalize(v+vec3(.3,.8,-.5));
-  vec3 c=vc.rgb*(.3+.8*k/(1.+d*d*.012)+.25*max(0.,n.y))+pow(max(0.,dot(n,h)),30.)*.35+vc.rgb*vc.a*(.65+.6*pow(1.-k,2.));
-  o=vec4(mix(uFog,c,exp(-d*.03)),1); }`;
+precision highp float; in vec3 vp,vn; in vec4 vc; out vec4 o; uniform vec3 uFog; uniform float uGhost;
+void main(){ vec3 n=normalize(vn), v=normalize(-vp); float A=1., g=vc.a;
+  if(uGhost>.5){ if(dot(n,v)<0.) discard; A=floor(vc.a/10.)/100.; g=mod(vc.a,10.)-.5; } /* 幽灵实体：透明度编码在自发光通道 */ float d=length(vp), k=max(0.,dot(n,v)); vec3 h=normalize(v+vec3(.3,.8,-.5));
+  vec3 c=vc.rgb*(.3+.8*k/(1.+d*d*.012)+.25*max(0.,n.y))+pow(max(0.,dot(n,h)),30.)*.35+vc.rgb*g*(.65+.6*pow(1.-k,2.));
+  o=vec4(mix(uFog,c,exp(-d*.03))*A,A); }`;
 const VS_SPR = `#version 300 es
 layout(location=0) in vec3 a; layout(location=1) in vec2 u; layout(location=2) in vec4 c; out vec2 q; out vec4 vc; ${PROJ}
 void main(){ q=u; vc=c; gl_Position=proj(a); }`;
@@ -101,6 +102,14 @@ void main(){ vec2 d=uv-.5; float r2=dot(d,d); float ca=(uHurt*.012+uMorph*.010)*
   if(uMain>.5){ c*=1.-r2*.75; c=mix(c,vec3(.9,.08,.05),uHurt*smoothstep(.1,.6,r2)*.75); }
   c+=(fract(sin(dot(gl_FragCoord.xy+uTime,vec2(12.9898,78.233)))*43758.5453)-.5)/255.; o=vec4(c,1); }`;
 
+// 第四维红蓝移：a = 物体离当前切片的有符号距离。越远越透明；ANA(+) 偏红，KATA(−) 偏蓝
+const RED = [1, .1, .08], BLUE = [.16, .42, 1];
+const fade4 = a => Math.exp(-Math.abs(a) * .3);
+const shiftW = a => Math.min(1, Math.abs(a) / 2);
+function shift4(c, a, cam) { // 小窗里整个画面都在 ANA 或 KATA 侧，所以固定用该侧的颜色
+  const w = shiftW(a), t = (cam.side || a) > 0 ? RED : BLUE; return [c[0] + (t[0] - c[0]) * w, c[1] + (t[1] - c[1]) * w, c[2] + (t[2] - c[2]) * w];
+}
+
 class Renderer {
   constructor(canvas) {
     const gl = this.gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
@@ -109,7 +118,7 @@ class Renderer {
     this.scale = 1; this.fov = 1; this.frame = 0;
     this.P = { world: this.prog(VS_FULL, FS_WORLD), mesh: this.prog(VS_MESH, FS_MESH), spr: this.prog(VS_SPR, FS_SPR), line: this.prog(VS_LINE, FS_LINE), blur: this.prog(VS_FULL, FS_BLUR), post: this.prog(VS_FULL, FS_POST) };
     this.empty = gl.createVertexArray();
-    this.mesh = this.dyn(700000, [3, 3, 4]); this.spr = this.dyn(140000, [3, 2, 4]); this.line = this.dyn(120000, [3, 4]);
+    this.mesh = this.dyn(700000, [3, 3, 4]); this.spr = this.dyn(140000, [3, 2, 4]); this.line = this.dyn(120000, [3, 4]); this.path = this.dyn(210000, [3, 4]);
     this.vol = gl.createTexture();
     this.pip = [this.target(300, 190), this.target(300, 190)]; this.pipReady = [false, false];
   }
@@ -160,13 +169,28 @@ class Renderer {
   }
   // ── 批次构建 ──
   addMesh(model, pos, f, scale, cam, tint, glow) { this.mesh.n = sliceModel(model, pos, f, scale, cam, tint, glow, this.mesh.data, this.mesh.n); }
-  addWire(model, pos, f, scale, cam, alpha) { // 整个 4D 线框正投影到切片；橙=ana 侧，蓝=kata 侧
+  // 给 [n0, 末尾) 的顶点上红蓝移；alpha 不为空时编码成幽灵
+  tintRange(n0, a, cam, alpha) {
+    const D = this.mesh.data, w = shiftW(a), t = (cam.side || a) > 0 ? RED : BLUE;
+    for (let o = n0; o < this.mesh.n; o += 10) {
+      const lum = .35 + .65 * Math.max(D[o + 6], D[o + 7], D[o + 8]);
+      for (let c = 0; c < 3; c++) D[o + 6 + c] += (t[c] * lum - D[o + 6 + c]) * w;
+      if (alpha !== undefined) D[o + 9] = Math.min(9, D[o + 9]) + .5 + 10 * Math.round(alpha * 100);
+    }
+  }
+  // 实体 = 真实切面；若在切片外且 4D 视线通畅，再登记一个半透明幽灵（取其中央截面）
+  addObject(model, pos, f, scale, cam, tint, glow, los, ghosts) {
+    const a = V.dot(V.sub(pos, cam.p), cam.f.A), n0 = this.mesh.n;
+    this.addMesh(model, pos, f, scale, cam, tint, glow); this.tintRange(n0, a, cam);
+    if (los && Math.abs(a) > .12) ghosts.push({ model, pos: V.mad(pos, cam.f.A, -a + 1e-4), f, scale, tint, glow, a, z: V.dist(pos, cam.p) });
+  }
+  addWire(model, pos, f, scale, cam, alpha) { // 整个 4D 线框正投影到切片，逐顶点红蓝移
     const { d } = toCamVerts(model, pos, f, scale, cam), D = this.line.data; let o = this.line.n;
     if (d[2] < -2) return; alpha *= Math.min(1, 14 / Math.sqrt(model.e.length));
     for (let i = 0; i < model.e.length && o + 14 < D.length; i++) {
-      const q = model.e[i] * 4, a = clamp(_cv[q + 3] * .5, -1, 1);
+      const q = model.e[i] * 4, a = _cv[q + 3], sc = shift4([.9, .95, 1], a, cam);
       D[o++] = _cv[q]; D[o++] = _cv[q + 1]; D[o++] = _cv[q + 2];
-      const w = Math.abs(a); D[o++] = a > 0 ? 1 : 1 - .75 * w; D[o++] = 1 - (a > 0 ? .5 : .4) * w; D[o++] = a > 0 ? 1 - .85 * w : 1; D[o++] = alpha;
+      D[o++] = sc[0]; D[o++] = sc[1]; D[o++] = sc[2]; D[o++] = alpha * fade4(a);
     }
     this.line.n = o;
   }
@@ -189,22 +213,28 @@ class Renderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // 实体
-    gl.depthFunc(gl.LEQUAL);
+    gl.depthFunc(gl.LEQUAL); const ghosts = [];
     const lt = pos => { const c = g.level.lightAt(pos); return [.55 + c[0] * .6, .55 + c[1] * .6, .55 + c[2] * .6]; };
     for (const e of g.enemies) {
       const m = Models[e.type], l = Frame.local(cam.f, V.sub(e.pos, cam.p)), d = V.len(l); if (d > 45) continue;
       const shield = e.type === 'core' && !g.coreOpen(), tint = shield ? [.5, .8, 1.4] : lt(e.pos);
       const s = e.type === 'core' || e.type === 'anchor' ? 1 + .04 * Math.sin(g.time * 3) : 1;
-      this.addMesh(m, e.pos, e.f, s, cam, tint, e.flash * (e.d.still ? .25 : .7));
-      if (d < 30 && (e.los || !isMain)) this.addWire(m, e.pos, e.f, s, cam, (e === g.lock ? .75 : .36) * Math.exp(-Math.max(0, Math.abs(l[3]) - 1) * .16) * clamp(1.4 - d / 30, 0, 1));
+      this.addObject(m, e.pos, e.f, s, cam, tint, e.flash * (e.d.still ? .25 : .7), e.los && d < 30, ghosts);
+      if (d < 30 && (e.los || !isMain)) this.addWire(m, e.pos, e.f, s, cam, (e === g.lock ? .9 : .5) * clamp(1.4 - d / 30, 0, 1));
     }
     for (const k of g.pickups) {
       const l = Frame.local(cam.f, V.sub(k.pos, cam.p)), d = V.len(l); if (d > 26) continue;
-      this.addMesh(Models[k.type], k.pos, k.f, 1, cam, k.weapon ? WEAPONS[k.weapon].color.map(x => x * 1.2) : [1, 1, 1], k.type === 'weapon' ? .4 : 0);
-      if (d < 16 && Math.abs(l[3]) < 7) this.addWire(Models[k.type], k.pos, k.f, 1, cam, k.type === 'nanite' ? .3 : .55);
+      this.addObject(Models[k.type], k.pos, k.f, 1, cam, k.weapon ? WEAPONS[k.weapon].color.map(x => x * 1.2) : [1, 1, 1], k.type === 'weapon' ? .4 : 0, k.los, ghosts);
+      if (d < 20 && k.los) this.addWire(Models[k.type], k.pos, k.f, 1, cam, k.type === 'nanite' ? .4 : .7);
     }
-    if (g.portal) { const s = 1 + .12 * Math.sin(g.time * 4); this.addMesh(Models.portal, g.portal.pos, g.portal.f, s * .7, cam, [1, 1, 1], .4); this.addWire(Models.portal, g.portal.pos, g.portal.f, s * 1.3, cam, .8); }
-    ({ p, u } = this.P.mesh); gl.useProgram(p); gl.uniform2fv(u.uTan, tan); gl.uniform3fv(u.uFog, T.fog); this.flush(this.mesh, gl.TRIANGLES);
+    if (g.portal) { const s = 1 + .12 * Math.sin(g.time * 4); this.addObject(Models.portal, g.portal.pos, g.portal.f, s * .7, cam, [1, 1, 1], .4, g.level.los(cam.p, g.portal.pos), ghosts); this.addWire(Models.portal, g.portal.pos, g.portal.f, s * 1.3, cam, .8); }
+    ({ p, u } = this.P.mesh); gl.useProgram(p); gl.uniform2fv(u.uTan, tan); gl.uniform3fv(u.uFog, T.fog); gl.uniform1f(u.uGhost, 0); this.flush(this.mesh, gl.TRIANGLES);
+    if (ghosts.length) { // 已确认 4D 视线通畅，所以不受当前切片里的墙遮挡
+      for (const q of ghosts.sort((a, b) => b.z - a.z)) { const n0 = this.mesh.n; this.addMesh(q.model, q.pos, q.f, q.scale, cam, q.tint, q.glow); this.tintRange(n0, q.a, cam, .7 * fade4(q.a) * clamp((Math.abs(q.a) - .12) / .5, 0, 1)); }
+      gl.uniform1f(u.uGhost, 1); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
+      this.flush(this.mesh, gl.TRIANGLES);
+      gl.uniform1f(u.uGhost, 0); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
+    }
     if (isMain && g.state !== 'dead') { // 机炮挂在切片平面内，跟随姿态
       const pl = g.p, I = { p: [0, 0, 0, 0], f: Frame.identity() };
       const v = Frame.local(pl.f, pl.vel);
@@ -218,30 +248,50 @@ class Renderer {
 
     // 加色：子弹 / 粒子 / 幽灵
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
+    if (g.pathOn) { // 走过的轨迹：切片内为黄色，按统一规则红蓝移并变透明；受墙体遮挡
+      const D = this.path.data, P = g.path, at = new Map(); let o = 0;
+      const vert = i => {
+        let q = at.get(i); if (q !== undefined) return q; q = null;
+        const l = Frame.local(cam.f, V.sub(P.pts[i], cam.p)), d = V.len(l), a = l[3];
+        if (d < 24 && l[2] > -3) {
+          q = { l, c: shift4([1, .85, .3], a, cam), k: clamp((d - .9) / 1.6, 0, 1) * (1 - d / 24) * fade4(a) };
+          this.addSprite(l, Math.max(.06, l[2] * .007), q.c, q.k * .9);
+        }
+        at.set(i, q); return q;
+      };
+      for (const [i, j] of P.edges) {
+        const a = vert(i), b = vert(j); if (!a || !b || o + 42 > D.length) continue;
+        // 面向镜头的带状四边形，远处保持最小像素宽度
+        const p = a.l, q = b.l, dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2], mx = p[0] + q[0], my = p[1] + q[1], mz = p[2] + q[2];
+        let sx = dy * mz - dz * my, sy = dz * mx - dx * mz, sz = dx * my - dy * mx; const sl = Math.hypot(sx, sy, sz); if (sl < 1e-5) continue; sx /= sl; sy /= sl; sz /= sl;
+        for (const [e, h] of [[a, -1], [b, -1], [b, 1], [a, -1], [b, 1], [a, 1]]) { const w = h * Math.max(.022, Math.abs(e.l[2]) * .0028), q = { l: [e.l[0] + sx * w, e.l[1] + sy * w, e.l[2] + sz * w], c: e.c, k: e.k * .8 }; D[o++] = q.l[0]; D[o++] = q.l[1]; D[o++] = q.l[2]; D[o++] = q.c[0]; D[o++] = q.c[1]; D[o++] = q.c[2]; D[o++] = q.k; }
+      }
+      this.path.n = o; gl.useProgram(this.P.line.p); gl.uniform2fv(this.P.line.u.uTan, tan); this.flush(this.path, gl.TRIANGLES);
+    }
     const spr = this.P.spr, ghost = [];
     const useSpr = () => { gl.useProgram(spr.p); gl.uniform2fv(spr.u.uTan, tan); };
     for (const b of g.bullets) {
       const l = Frame.local(cam.f, V.sub(b.pos, cam.p)), a = l[3]; if (l[2] < .05 || Math.abs(a) > 7) continue;
-      if (Math.abs(a) < b.r * 1.6) { const r = Math.sqrt(Math.max(.15, 1 - (a / (b.r * 1.6)) ** 2)) * b.r * 2.3; this.addSprite(l, r, b.color, b.mine ? clamp((l[2] - .5) / 3, .03, 1) : 1.2 * clamp(l[2] / 1.2, .25, 1)); }
-      else ghost.push([l, b.r * 1.5, a > 0 ? [1, .5, .15] : [.25, .6, 1], (b.mine ? .35 : .75) * Math.exp(-Math.abs(a) * .35)]);
+      if (Math.abs(a) < b.r * 1.6) { const r = Math.sqrt(Math.max(.15, 1 - (a / (b.r * 1.6)) ** 2)) * b.r * 2.3; this.addSprite(l, r, shift4(b.color, a, cam), b.mine ? clamp((l[2] - .5) / 3, .03, 1) : 1.2 * clamp(l[2] / 1.2, .25, 1)); }
+      else ghost.push([l, b.r * 1.5, shift4(b.color, a, cam), (b.mine ? .4 : .95) * fade4(a)]);
     }
-    for (const q of g.parts) { const l = Frame.local(cam.f, V.sub(q.pos, cam.p)), a = Math.exp(-((l[3] / .45) ** 2)) * q.life / q.max; this.addSprite(l, q.size * (.7 + a * .6), q.color, a * clamp((l[2] - .4) / 2, 0, 1)); }
+    for (const q of g.parts) { const l = Frame.local(cam.f, V.sub(q.pos, cam.p)), a = fade4(l[3] * 3) * q.life / q.max; this.addSprite(l, q.size * (.7 + a * .6), shift4(q.color, l[3], cam), a * clamp((l[2] - .4) / 2, 0, 1)); }
     for (const b of g.beams) {
       const len = V.dist(b.a, b.b), n = Math.min(160, Math.ceil(len / (b.thin ? .07 : .16))), k = b.life / b.max;
-      for (let i = 0; i <= n; i++) { const l = Frame.local(cam.f, V.sub(V.lerp(b.a, b.b, i / n), cam.p)); this.addSprite(l, b.thin ? .05 + .03 * k : .07 + .09 * k, b.color, k * .8 * Math.exp(-Math.abs(l[3]) * .3) * clamp((l[2] - .4) / 3.5, 0, 1)); }
+      for (let i = 0; i <= n; i++) { const l = Frame.local(cam.f, V.sub(V.lerp(b.a, b.b, i / n), cam.p)); this.addSprite(l, b.thin ? .05 + .03 * k : .07 + .09 * k, shift4(b.color, l[3], cam), k * .8 * fade4(l[3]) * clamp((l[2] - .4) / 3.5, 0, 1)); }
     }
     for (const b of g.blasts) { // 膨胀的超球：切片内看到的是半径 sqrt(R²−a²) 的球
       const l = Frame.local(cam.f, V.sub(b.pos, cam.p)), k = b.life / b.max, rr = b.r * (1 - k * k * .8), q = rr * rr - l[3] * l[3];
-      if (q > 0) this.addSprite(l, Math.sqrt(q), b.color, -.55 * k * clamp((l[2] - .3) / 2.5, .15, 1));
+      this.addSprite(l, Math.sqrt(Math.max(q, rr * rr * .2)), shift4(b.color, l[3], cam), -.55 * k * fade4(l[3]) * clamp((l[2] - .3) / 2.5, .15, 1));
     }
-    for (const q of g.strikes) { const l = Frame.local(cam.f, V.sub(q.pos, cam.p)); this.addSprite(l, .12 + .1 * Math.sin(q.t * 40), Math.abs(l[3]) < .8 ? q.color : l[3] > 0 ? [1, .5, .15] : [.25, .6, 1], .9 * Math.exp(-Math.abs(l[3]) * .25)); }
+    for (const q of g.strikes) { const l = Frame.local(cam.f, V.sub(q.pos, cam.p)); this.addSprite(l, .12 + .1 * Math.sin(q.t * 40), shift4(q.color, l[3], cam), .9 * fade4(l[3])); }
     useSpr(); this.flush(this.spr, gl.TRIANGLES);
     const ln = this.P.line; gl.useProgram(ln.p); gl.uniform2fv(ln.u.uTan, tan); gl.disable(gl.DEPTH_TEST); this.flush(this.line, gl.LINES);
     for (const q of ghost) this.addSprite(...q);
     if (g.guideOn) g.trail.forEach((c, i) => {
       const l = Frame.local(cam.f, V.sub(c, cam.p)), a = l[3]; if (V.len(l) < .9) return;
       const pulse = .5 + .5 * Math.sin(g.time * 7 - i * .7);
-      this.addSprite(l, .05 + .03 * pulse, Math.abs(a) < .6 ? [.4, 1, .8] : a > 0 ? [1, .55, .2] : [.3, .6, 1], (.25 + .5 * pulse) * Math.exp(-Math.abs(a) * .22) * (1 - i / 30));
+      this.addSprite(l, .05 + .03 * pulse, shift4([.4, 1, .8], a, cam), (.35 + .6 * pulse) * fade4(a) * (1 - i / 30));
     });
     useSpr(); this.flush(this.spr, gl.TRIANGLES);
     gl.disable(gl.BLEND); gl.depthMask(true); gl.enable(gl.DEPTH_TEST);
@@ -250,7 +300,7 @@ class Renderer {
     const o = [], add = (pos, c, r, k = 1) => { const d = V.dist(pos, cam.p); if (d < 30) o.push({ pos, c: c.map(x => x * k), r, s: d - r * k }); };
     for (const l of g.lights) add(l.pos, l.color, l.r, .55 * l.life / l.max);
     for (const b of g.bullets) add(b.pos, b.color, b.mine ? 2.6 : 3, .55);
-    for (const e of g.enemies) if (e.d.still) add(e.pos, e.type === 'core' ? (g.coreOpen() ? [1, .3, .15] : [.3, .6, 1]) : [.2, .9, 1], 6, .8);
+    for (const e of g.enemies) if (e.d.still) add(e.pos, e.type === 'core' ? (g.coreOpen() ? [1, .6, .2] : [.3, .6, 1]) : [.2, .9, 1], 6, .8);
     if (g.portal) add(g.portal.pos, [.3, 1, .75], 8, 1);
     return o.sort((a, b) => a.s - b.s).slice(0, 10);
   }
@@ -262,7 +312,7 @@ class Renderer {
     const cam = this.cam = { p: p.pos, f };
     this.scene(g, cam, this.main, this.fov, true);
     // 画中画：直接沿 ana / kata 方向看（每帧轮流更新一个）
-    if (fx.pip) { const i = this.frame & 1, k = i ? -1 : 1; this.scene(g, { p: p.pos, f: { R: f.R, U: f.U, F: V.mul(f.A, k), A: V.mul(f.F, -k) } }, this.pip[i], .95, false); this.pipReady[i] = true; }
+    if (fx.pip) { const i = this.frame & 1, k = i ? -1 : 1; this.scene(g, { p: p.pos, f: { R: f.R, U: f.U, F: V.mul(f.A, k), A: V.mul(f.F, -k) }, side: k }, this.pip[i], .95, false); this.pipReady[i] = true; }
     // 泛光
     gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(this.empty); gl.activeTexture(gl.TEXTURE0);
     const B = this.P.blur; gl.useProgram(B.p); gl.uniform1i(B.u.uT, 0);

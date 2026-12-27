@@ -1,6 +1,6 @@
 'use strict';
 // ───────── HUD（2D canvas 叠加层） ─────────
-const C_ANA = '#ff9a3d', C_KATA = '#4da3ff', C_UI = '#9fe8ff', C_OK = '#6dffc4';
+const C_ANA = '#ff4a45', C_KATA = '#4da3ff', C_UI = '#9fe8ff', C_OK = '#6dffc4';
 const FONT = '"Bahnschrift","Microsoft YaHei UI","PingFang SC",sans-serif';
 class Hud {
   constructor(canvas) { this.c = canvas; this.x = canvas.getContext('2d'); this.msgs = []; }
@@ -64,7 +64,7 @@ class Hud {
     if (g.hitMark > 0) { c.strokeStyle = '#ffdf9a'; for (const [x, y] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { c.beginPath(); c.moveTo(cx + x * 5, cy + y * 5); c.lineTo(cx + x * 11, cy + y * 11); c.stroke(); } }
     // 受击方向
     for (const h of g.hurts) {
-      const a = Math.atan2(-h.l[1], h.l[0]), t = V.len(h.l), k = h.l[3] / (t || 1); c.globalAlpha = h.t; c.strokeStyle = Math.abs(k) > .35 ? this.anaColor(k * 9) : '#ff4433'; c.lineWidth = 5;
+      const a = Math.atan2(-h.l[1], h.l[0]), t = V.len(h.l), k = h.l[3] / (t || 1); c.globalAlpha = h.t; c.strokeStyle = Math.abs(k) > .35 ? this.anaColor(k * 9) : '#ffd84d'; c.lineWidth = 5;
       c.beginPath(); c.arc(cx, cy, 78, a - .35, a + .35); c.stroke(); c.globalAlpha = 1;
     }
     this.ruler(g, cx, cy);
@@ -115,10 +115,10 @@ class Hud {
     c.fillStyle = C_ANA; c.fillRect(x - 8, cy - h / 2 - 3, 16, 2); c.fillStyle = C_KATA; c.fillRect(x - 8, cy + h / 2 + 1, 16, 2);
     this.text('ANA', x, cy - h / 2 - 9, 11, C_ANA, 'center', 600); this.text('KATA', x, cy + h / 2 + 15, 11, C_KATA, 'center', 600);
     c.fillStyle = '#fff'; c.fillRect(x - 11, cy - 1, 22, 2);
-    for (const e of g.enemies) { if (!e.alert || !e.los) continue; const l = g.local(e.pos); if (Math.abs(l[3]) > R) continue; c.fillStyle = '#ff5040'; c.beginPath(); c.arc(x, y(l[3]), e === g.lock ? 5 : 3, 0, 7); c.fill(); }
+    for (const e of g.enemies) { if (!e.alert || !e.los) continue; const l = g.local(e.pos); if (Math.abs(l[3]) > R) continue; c.fillStyle = this.anaColor(l[3]); c.beginPath(); c.arc(x, y(l[3]), e === g.lock ? 5 : 3, 0, 7); c.fill(); }
     if (g.guideOn && g.guide) { const a = clamp(g.local(g.guide)[3], -R, R); c.strokeStyle = C_OK; c.lineWidth = 2; c.beginPath(); c.moveTo(x + 12, y(a)); c.lineTo(x + 20, y(a) - 5); c.lineTo(x + 20, y(a) + 5); c.closePath(); c.stroke(); }
   }
-  // 地图：4D 房间图。3 个空间轴按飞船朝向正投影，ana 用橙/蓝着色并错开
+  // 地图：4D 房间图。3 个空间轴按飞船朝向正投影，ana 用红/蓝着色并错开
   map(canvas, g, rot) {
     const dpr = devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight; if (!W) return; canvas.width = W * dpr; canvas.height = H * dpr;
     const c = canvas.getContext('2d'); c.scale(dpr, dpr); const cr = Math.cos(rot), sr = Math.sin(rot), S = Math.min(W, H) / 46;
@@ -126,12 +126,14 @@ class Hud {
     const L = g.level, known = r => r.visited || r.links.some(q => q.visited), col = a => Math.abs(a) < 2.5 ? '#c8f5ff' : a > 0 ? C_ANA : C_KATA;
     c.lineWidth = 3;
     for (const l of L.links) { if (!l.a.visited && !l.b.visited) continue; const a = pj(l.a.c.map(v => v + .5)), b = pj(l.b.c.map(v => v + .5)); const gr = c.createLinearGradient(a.x, a.y, b.x, b.y); gr.addColorStop(0, col(a.a)); gr.addColorStop(1, col(b.a)); c.strokeStyle = gr; c.globalAlpha = .55; c.setLineDash(Math.abs(a.a - b.a) > 5 ? [5, 5] : []); c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke(); }
-    c.setLineDash([]); c.globalAlpha = 1; c.textAlign = 'center';
+    c.setLineDash([]); c.globalAlpha = .9; c.lineWidth = 1.5; c.strokeStyle = '#ffd84d'; c.beginPath(); // 走过的轨迹
+    const pp = g.path.pts.map(pj); for (const [i, j] of g.path.edges) { c.moveTo(pp[i].x, pp[i].y); c.lineTo(pp[j].x, pp[j].y); } c.stroke();
+    c.globalAlpha = 1; c.textAlign = 'center';
     for (const r of L.rooms.filter(known)) {
       const q = pj(r.c.map(v => v + .5)), s = 11; c.fillStyle = r.visited ? 'rgba(20,40,55,.95)' : 'rgba(20,25,30,.9)'; c.strokeStyle = col(q.a); c.globalAlpha = r.visited ? 1 : .55; c.lineWidth = 2; c.fillRect(q.x - s, q.y - s, s * 2, s * 2); c.strokeRect(q.x - s, q.y - s, s * 2, s * 2);
       const an = L.anchorRooms.includes(r) && g.anchors.some(a => a.hp > 0 && a.room === r), seen = r.visited || g.guideOpen, t = !seen ? '?' : r === L.core ? '堆' : an ? '锚' : r === L.start ? '始' : r.visited ? '' : '?'; c.font = `600 12px ${FONT}`; c.fillStyle = !seen ? '#dfe' : r === L.core ? '#ff7a5a' : an ? '#5ff0ff' : '#dfe'; c.fillText(t, q.x, q.y + 4); c.globalAlpha = 1;
     }
     c.fillStyle = C_OK; c.beginPath(); c.arc(W / 2, H / 2, 5, 0, 7); c.fill();
-    c.textAlign = 'left'; c.font = `12px ${FONT}`; c.fillStyle = C_ANA; c.fillText('■ 在 ANA 侧', 12, H - 12); c.fillStyle = C_KATA; c.fillText('■ 在 KATA 侧', 96, H - 12); c.fillStyle = '#c8f5ff'; c.fillText('■ 同一切片   虚线＝穿越第四维的走廊', 186, H - 12);
+    c.textAlign = 'left'; c.font = `12px ${FONT}`; c.fillStyle = C_ANA; c.fillText('■ 在 ANA 侧', 12, H - 12); c.fillStyle = C_KATA; c.fillText('■ 在 KATA 侧', 96, H - 12); c.fillStyle = '#c8f5ff'; c.fillText('■ 同一切片   虚线＝穿越第四维的走廊', 186, H - 12); c.fillStyle = '#ffd84d'; c.fillText('━ 走过的轨迹', 12, H - 30);
   }
 }
