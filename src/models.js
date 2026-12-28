@@ -83,20 +83,37 @@ function buildModel(parts) {
   return { nv: v.length, v: Float32Array.from(v.flat()), t: Uint16Array.from(t), n: Float32Array.from(nrm), c: Float32Array.from(col), e: Uint16Array.from(e), rad };
 }
 const pods = (r, s, c, axes = [0, 1, 2, 3]) => axes.flatMap(a => [1, -1].map(sg => { const at = [0, 0, 0, 0]; at[a] = sg * r; return { p: 'cell8', s, c, at, noWire: true }; }));
+// 骨架：整个 4D 棱架。渲染时沿第四轴做透视投影（ANA 端大、KATA 端小），所以超立方体会呈现“方中套方”
+const cage = (P, s, w, c, node = 0) => ({ v: P.v.map(q => V.mul(q, s)), e: P.e, w, c, node, rad: Math.max(...P.v.map(V.len)) * s });
+// 双棱柱 {n}×{m}：两个正多边形分别位于互相垂直的两个平面；边数多时就是克利福德环面
+function duoprism(n, m) {
+  const v = [], e = [], id = (i, j) => (i % n) * m + j % m;
+  for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) { const a = i / n * 2 * Math.PI, b = j / m * 2 * Math.PI; v.push(V.mul([Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b)], Math.SQRT1_2)); e.push([id(i, j), id(i + 1, j)], [id(i, j), id(i, j + 1)]); }
+  return { v, e };
+}
+const Cages = {
+  drone: cage(Poly.cell16, .62, .03, [.2, 1, .45], .1),
+  kamikaze: cage(Poly.cell5, .54, .03, [1, .85, .1], .12),
+  turret: cage(Poly.cell8, .84, .036, [1, .25, .85], .1),
+  heavy: cage(Poly.cell24, .78, .034, [.55, 1, .12], .08),
+  stalker: cage(duoprism(5, 5), .74, .022, [.72, .28, 1], .06),
+  anchor: cage(duoprism(10, 10), .9, .022, [1, .84, .12]),
+  core: cage(Poly.cell600, 1.45, .014, [.74, .2, 1]),
+};
 const Models = {
-  drone: buildModel([{ p: 'cell16', s: .62, c: [.62, .64, .68] }, ...pods(.5, .22, [.3, .3, .36], [0, 3]), { p: 'cell16', s: [.2, .2, .75, .2], c: [1, .5, .2], glow: 1.2, noWire: true }]),
-  kamikaze: buildModel([{ p: 'cell5', s: .62, c: [.9, .65, .1], glow: .25 }, { p: 'cell16', s: .3, c: [1, .9, .3], glow: 1.5, noWire: true }]),
-  turret: buildModel([{ p: 'cell8', s: .85, c: [.42, .45, .55] }, ...pods(.55, .3, [.8, .25, .5]).map(q => ({ ...q, glow: .5 }))]),
-  heavy: buildModel([{ p: 'cell24', s: .95, c: [.36, .42, .3] }, ...pods(.85, .32, [.95, .5, .12]).map(q => ({ ...q, glow: .6 }))]),
-  stalker: buildModel([{ p: 'cell16', s: [.35, .35, .9, .7], c: [.4, .2, .8], glow: .15 }, { p: 'cell5', s: .4, c: [.8, .4, 1], glow: 1, noWire: true }]),
-  anchor: buildModel([{ p: 'cell24', s: .55, c: [.12, .6, .75], glow: .7 }, ...pods(.85, .4, [.5, .55, .65])]),
-  core: buildModel([{ p: 'cell600', s: 1.5, c: [.95, .55, .12], glow: .35 }, ...pods(1.62, .5, [.35, .33, .38])]),
-  portal: buildModel([{ p: 'cell24', s: 1.1, c: [.15, .7, .5], glow: .6 }]),
+  // 敌人本体（可命中的真实切面）；各零件沿全部四条轴对称排布，所以转动时会有零件从切片里消失、又有别的冒出来
+  drone: buildModel([{ p: 'cell16', s: .4, c: [.38, .26, .5] }, ...pods(.42, .15, [.2, 1, .45]).map(q => ({ ...q, glow: .9 }))]),
+  kamikaze: buildModel([{ p: 'cell5', s: -.34, c: [.9, .65, .1], glow: .35 }, { p: 'cell16', s: .2, c: [1, .9, .3], glow: 1.5, noWire: true }]),
+  turret: buildModel([{ p: 'cell8', s: .46, c: [.3, .22, .42] }, ...pods(.42, .2, [1, .85, .1]).map(q => ({ ...q, glow: .5 }))]),
+  heavy: buildModel([{ p: 'cell24', s: .5, c: [.2, .42, .16] }, ...pods(.54, .2, [.78, .2, 1]).map(q => ({ ...q, glow: .6 }))]),
+  stalker: buildModel([{ p: 'cell16', s: [.6, .3, .6, .3], c: [.5, .14, .75], glow: .2 }, { p: 'cell16', s: [.3, .6, .3, .6], c: [.88, .45, 1], glow: .6 }]),
+  anchor: buildModel([{ p: 'cell24', s: .46, c: [1, .82, .1], glow: .7 }, ...pods(.56, .2, [.7, .2, .95])]),
+  core: buildModel([{ p: 'cell600', s: .9, c: [1, .82, .1], glow: .35 }, ...pods(1.08, .3, [.2, .95, .35])]),
+  portal: buildModel([{ p: 'cell24', s: 1.1, c: [.12, .85, .35], glow: .6 }]),
   hull: buildModel([{ p: 'cell8', s: [.34, .12, .12, .3], c: [.2, 1, .4], glow: .8 }, { p: 'cell8', s: [.12, .34, .12, .3], c: [.2, 1, .4], glow: .8, noWire: true }]),
-  missile: buildModel([{ p: 'cell16', s: [.13, .13, .36, .3], c: [1, .55, .15], glow: .7 }]),
-  nanite: buildModel([{ p: 'cell16', s: .16, c: [.5, .9, 1], glow: 1.2 }]),
-  weapon: buildModel([{ p: 'cell8', s: [.2, .2, .7, .4], c: [.9, .85, .5], glow: .5 }, { p: 'cell24', s: .24, c: [1, 1, 1], glow: 1.2, noWire: true }]),
-  gun: buildModel([{ p: 'cell8', s: [.09, .09, .5, 1], c: [.35, .38, .45] }, { p: 'cell8', s: [.13, .12, .22, 1], c: [.22, .24, .3], at: [0, -.01, -.2, 0] }, { p: 'cell8', s: [.045, .045, .14, 1], c: [.4, .9, 1], glow: 1.1, at: [0, 0, .24, 0] }]),
+  mission: buildModel([{ p: 'cell16', s: .36, c: [1, .8, .08], glow: .9 }, { p: 'cell8', s: [.4, .05, .4, .3], c: [.76, .25, 1], glow: .8 }]),
+  weapon: buildModel([{ p: 'cell8', s: [.2, .2, .7, .4], c: [.9, .9, .9], glow: .5 }, { p: 'cell24', s: .24, c: [1, 1, 1], glow: 1.2, noWire: true }]),
+  gun: buildModel([{ p: 'cell8', s: [.09, .09, .5, 1], c: [.3, .25, .4] }, { p: 'cell8', s: [.13, .12, .22, 1], c: [.16, .11, .24], at: [0, -.01, -.2, 0] }, { p: 'cell8', s: [.045, .045, .14, 1], c: [.2, 1, .45], glow: 1.1, at: [0, 0, .24, 0] }]),
 };
 
 // 把模型按 cam 的超平面切片，三角形写入 out（相机坐标 xyz, 法线 xyz, 颜色 rgb, 自发光）。

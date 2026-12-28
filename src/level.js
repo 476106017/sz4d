@@ -2,9 +2,14 @@
 // ───────── 4D 关卡：48⁴ 体素网格，房间是 4D 盒/超球，走廊沿 ±x ±y ±z ±w ─────────
 const N = 48, N2 = N * N, N3 = N2 * N, N4 = N3 * N;
 const STRIDE = [1, N, N2, N3];
-const T_OPEN = 0, T_WALL = 1, T_TRIM = 2, T_LAMP = 3, T_TUNNEL = 4, T_CORE = 5;
+const T_OPEN = 0, T_WALL = 1, T_TRIM = 2, T_LAMP = 3, T_TUNNEL = 4, T_CORE = 5, T_PROP = 6, T_DOOR = 7; // T_DOOR = 隐藏房间前的裂墙，打碎后消失
 const cellIdx = (x, y, z, w) => x + N * (y + N * (z + N * w));
-const wHue = w => 165 + 165 * clamp(w / N, 0, 1); // 世界 w 坐标 -> 色相（青绿 → 粉紫）
+// 赛博朋克霓虹三原色。红与蓝专门留给第四维偏移，场景自身绝不使用
+const NEON = { P: [.74, .16, 1], G: [.14, 1, .34], Y: [1, .76, .04] };
+const NEON_ORDER = ['PGY', 'GYP', 'YPG', 'PYG', 'GPY']; // 每层：[主色, 辅色, 走廊与点缀色]
+
+// 房间风格：决定墙面材质（render.js 的 mat）、灯的排布与室内布置
+const S_HULL = 0, S_SERVER = 1, S_ROCK = 2, S_PIPE = 3, S_HEX = 4, S_CONC = 5, S_CORE = 6;
 
 class Level {
   constructor(seed, depth) {
@@ -17,7 +22,10 @@ class Level {
     this._carve();
     this._lamps();
     this._light();
+    if (this.secret) for (const i of this.secret.door) this.cells[i] = T_DOOR; // 光照算完再封门
   }
+  // 房间（null = 走廊）自身的霓虹色
+  neon(room) { const o = NEON_ORDER[(this.depth - 1) % 5]; return NEON[!room ? o[2] : room === this.core || room === this.secret ? 'Y' : o[[0, 1, 0, 1, 2][this.rooms.indexOf(room) % 5]]]; }
   ri(a, b) { return a + Math.floor(this.rng() * (b - a + 1)); }
   solid(x, y, z, w) {
     x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); w = Math.floor(w);
@@ -32,27 +40,29 @@ class Level {
   }
 
   _layout() {
-    const rng = this.rng, want = Math.min(11 + this.depth * 2, 19), boxes = [];
+    const rng = this.rng, want = Math.min(11 + this.depth * 2, 19) - 1, boxes = [];
     const clash = (c, h, m, skip) => boxes.some(b => b !== skip && [0, 1, 2, 3].every(i => Math.abs(b.c[i] - c[i]) <= b.h[i] + h[i] + m));
     const add = (c, h, parent, axis, sign) => {
       const r = { id: this.rooms.length, c, h, parent, axis, sign, links: [], hops: parent ? parent.hops + 1 : 0, visited: false, shape: 'box' };
-      const x = rng();
-      if (r.id && x < 0.3) r.shape = 'ball'; else if (r.id && x < 0.5) r.shape = 'cross';
+      r.huge = Math.max(...h) > 4;
       this.rooms.push(r); boxes.push(r);
       return r;
     };
     add([24, 24, 16, 22], [3, 3, 4, 3], null);
+    let miss = 0; const hugeAt = this.depth > 2 ? [4, 8, 12] : [4, 9]; // 第几个房间尝试做成超大房间
     for (let tries = 0; tries < 6000 && this.rooms.length < want; tries++) {
       const n = this.rooms.length;
       // 起点先开三个岔口：前方(z)、第四维(w)、侧面(x/y)；之后优先往已有岔路的房间上加，形成枢纽
       let parent = n <= 3 ? this.rooms[0] : this._branchParent();
       let axis = n === 1 ? 2 : n === 2 ? 3 : n === 3 ? this.ri(0, 1) : rng() < 0.34 ? 3 : this.ri(0, 2);
       const sign = n === 1 ? 1 : rng() < 0.5 ? -1 : 1;
-      const h = [0, 0, 0, 0].map(() => this.ri(3, 4)), len = this.ri(3, 5);
-      const c = parent.c.map((v, i) => i === axis ? v + sign * (parent.h[i] + h[i] + len + 1) : v + this.ri(-2, 2));
+      const big = hugeAt.includes(n) && miss++ < 700; if (!big && !hugeAt.includes(n)) miss = 0;
+      const h = !big ? [0, 0, 0, 0].map(() => this.ri(3, 4)) : rng() < .7 ? [this.ri(7, 10), this.ri(5, 7), this.ri(7, 10), 4] : [this.ri(6, 8), 5, 4, this.ri(7, 9)], len = this.ri(3, 5);
+      const line = this._lane(parent, axis) || parent.c; // 同一房间同一轴上的两个通路必须重合在一条直线上
+      const c = parent.c.map((v, i) => i === axis ? v + sign * (parent.h[i] + h[i] + len + 1) : line[i] + this.ri(-this._reach(h[i]), this._reach(h[i])));
       if (c.some((v, i) => v - h[i] < 2 || v + h[i] > N - 3)) continue;
       if (clash(c, h, 2)) continue;
-      const lane = c.map((v, i) => i === axis ? 0 : Math.round((v + parent.c[i]) / 2));
+      const lane = line.map((v, i) => i === axis ? 0 : v);
       const a = parent.c[axis] + sign * (parent.h[axis] + 1), b = c[axis] - sign * (h[axis] + 1);
       const tc = lane.slice(), th = [1, 1, 1, 1];
       tc[axis] = (a + b) / 2; th[axis] = Math.abs(b - a) / 2;
@@ -62,11 +72,21 @@ class Level {
       this.links.push({ a: parent, b: r, axis, lane });
       parent.links.push(r); r.links.push(parent);
     }
+    // 反应堆竞技场：专门接在离起点最远的房间后面，放不下再逐级缩小
+    let boss = null; const far = this.rooms.filter(r => r.links.length < (r.huge ? 7 : 5) && r.hops > 1).sort((p, q) => q.hops - p.hops);
+    for (const size of [[10, 7, 10, 5], [9, 6, 9, 5], [8, 6, 8, 4], [7, 5, 7, 4]]) for (let t = 0; t < 900 && !boss; t++) {
+      const parent = far[Math.floor(rng() ** 2 * far.length)], axis = this.ri(0, 3), sign = rng() < .5 ? -1 : 1, len = this.ri(3, 6), line = this._lane(parent, axis) || parent.c;
+      const c = parent.c.map((v, i) => i === axis ? v + sign * (parent.h[i] + size[i] + len + 1) : line[i] + this.ri(-size[i] + 2, size[i] - 2));
+      if (c.some((v, i) => v - size[i] < 2 || v + size[i] > N - 3) || clash(c, size, 1)) continue;
+      const tc = line.slice(), th = [1, 1, 1, 1], a = parent.c[axis] + sign * (parent.h[axis] + 1), b = c[axis] - sign * (size[axis] + 1); tc[axis] = (a + b) / 2; th[axis] = Math.abs(b - a) / 2;
+      if (clash(tc, th, 1, parent)) continue;
+      boss = add(c, size.slice(), parent, axis, sign); boss.boss = true; this.links.push({ a: parent, b: boss, axis, lane: line.map((v, i) => i === axis ? 0 : v) }); parent.links.push(boss); boss.links.push(parent);
+    }
     this._loops();
-    // 反应堆在最深的房间；相位锚优先放在其余死胡同
+    // 相位锚优先放在其余死胡同
     this.start = this.rooms[0];
-    this.core = this.rooms.slice(1).sort((p, q) => q.hops - p.hops || p.links.length - q.links.length)[0];
-    this.core.shape = 'box';
+    this.core = boss || this.rooms.slice(1).filter(r => !r.huge).sort((p, q) => q.hops - p.hops || p.links.length - q.links.length)[0];
+    this._styles(); this._secret();
     const rest = this.rooms.filter(r => r !== this.start && r !== this.core)
       .sort((p, q) => p.links.length - q.links.length || q.hops - p.hops);
     this.anchorRooms = rest.slice(0, Math.min(1 + Math.floor((this.depth + 1) / 2), 3));
@@ -74,8 +94,38 @@ class Level {
     if (this.depth === 1 && this.rooms[1] !== this.core && !this.treasure.includes(this.rooms[1])) this.treasure.push(this.rooms[1]);
   }
 
+  // 隐藏房间：藏在某面裂墙后面。不算进 rooms / links，所以地图、探索进度和导航都不会透露它
+  _secret() {
+    const box = l => { const [p, q] = l.a.c[l.axis] < l.b.c[l.axis] ? [l.a, l.b] : [l.b, l.a], s = p.c[l.axis] + p.h[l.axis] + 1, e = q.c[l.axis] - q.h[l.axis] - 1; return { c: l.lane.map((v, i) => i === l.axis ? (s + e) / 2 : v), h: l.lane.map((v, i) => i === l.axis ? (e - s) / 2 : 1) }; };
+    const all = [...this.rooms, ...this.links.map(box)], hit = (c, h, m, skip) => all.some(b => b !== skip && [0, 1, 2, 3].every(i => Math.abs(b.c[i] - c[i]) <= b.h[i] + h[i] + m));
+    const from = this.rooms.filter(r => r !== this.start && r !== this.core); this.secret = null;
+    for (const h of [[3, 3, 3, 3], [2, 2, 2, 3], [2, 2, 2, 2]]) for (let t = 0; t < 1500 && !this.secret; t++) {
+      const a = from[this.ri(0, from.length - 1)], axis = this.ri(0, 3), sign = this.rng() < .5 ? -1 : 1, len = this.ri(2, 4), line = this._lane(a, axis) || a.c;
+      const c = a.c.map((v, i) => i === axis ? v + sign * (a.h[i] + h[i] + len + 1) : line[i] + this.ri(1 - h[i], h[i] - 1));
+      if (c.some((v, i) => v - h[i] < 2 || v + h[i] > N - 3) || hit(c, h, 1)) continue;
+      const lane = line.map((v, i) => i === axis ? 0 : v), b = { id: -1, c, h, links: [], hops: a.hops + 1, visited: false, shape: 'box', huge: false, style: S_HEX, secret: true, door: [], open: false }, link = { a, b, axis, lane, style: a.style }, k = box(link);
+      if (hit(k.c, k.h, 1, a)) continue;
+      const d = lane.slice(); d[axis] = a.c[axis] + sign * (a.h[axis] + 1); const g = [1, 1, 1, 1]; g[axis] = 0; this._box(d, g, (...q) => b.door.push(cellIdx(...q))); // 门 = 紧贴房间外侧的一层
+      b.doorAt = d.map(v => v + .5); b.link = link; this.secret = b;
+    }
+  }
+  doorAt(p) { return !!this.secret && this.cells[this.idxOf(p)] === T_DOOR; }
+  openDoor() { for (const i of this.secret.door) this.cells[i] = T_OPEN; this.secret.open = true; }
+
+  _reach(h) { return h > 4 ? h - 2 : 2; } // 通路可以偏离房间中心多远：大房间的墙上随处可开口
+  _styles() { // 相邻房间风格不同，各种风格出现次数尽量平均
+    const used = [0, 0, 0, 0, 0, 0], purple = r => this.neon(r) === NEON.P;
+    for (const r of [...this.rooms].sort((a, b) => b.huge - a.huge || a.id - b.id)) {
+      if (r === this.start) { r.style = S_HULL; used[0]++; continue; } if (r === this.core) { r.style = S_CORE; continue; }
+      const cost = s => used[s] * 2 + (r.links.some(q => q.style === s) ? 5 : 0) + (purple(r) && (s === S_ROCK || s === S_HEX) ? 1.5 : 0) + (r.huge && s === S_HEX ? 9 : 0) + this.rng();
+      const k = [0, 1, 2, 3, 4, 5].map(cost); r.style = k.indexOf(Math.min(...k)); used[r.style]++;
+      if (!r.huge) r.shape = r.style === S_ROCK ? 'cave' : r.style === S_HEX ? 'ball' : this.rng() < .25 ? 'cross' : 'box'; else if (r.style === S_ROCK) r.shape = 'cave';
+    }
+    for (const l of this.links) { const c = [l.a, l.b].filter(r => r.style !== S_CORE); l.style = c[Math.floor(this.rng() * c.length)].style; }
+  }
+  _lane(room, axis) { const l = this.links.find(l => l.axis === axis && (l.a === room || l.b === room)); return l && l.lane; }
   _branchParent() { // 枢纽最多 5 个出口；深处的末端房间也有机会继续延伸
-    const w = this.rooms.map(r => [0, 1.1, 1.7, 1.5, .9][r.links.length] || (r.links.length ? 0 : 1)); // 按出口数加权
+    const w = this.rooms.map(r => (r.huge ? [0, 3, 3, 3, 2.5, 2, 1] : [0, 1.1, 1.7, 1.5, .9])[r.links.length] || (r.links.length ? 0 : 1)); // 按出口数加权
     let x = this.rng() * w.reduce((a, b) => a + b, 0);
     for (let i = 0; i < w.length; i++) if ((x -= w[i]) <= 0) return this.rooms[i];
     return this.rooms[this.rooms.length - 1];
@@ -85,18 +135,21 @@ class Level {
     const R = this.rooms, cand = [];
     for (const a of R) for (const b of R) for (let ax = 0; ax < 4; ax++) {
       const gap = b.c[ax] - b.h[ax] - a.c[ax] - a.h[ax] - 1; // b 在 a 的 +ax 侧
-      if (a === b || gap < 2 || gap > 16 || a.links.includes(b) || Math.abs(a.hops - b.hops) > 2) continue;
+      if (a === b || a.boss || b.boss || gap < 2 || gap > 16 || a.links.includes(b) || Math.abs(a.hops - b.hops) > 2) continue;
       const lane = [0, 0, 0, 0]; let ok = true;
       for (let i = 0; i < 4; i++) if (i !== ax) {
-        const lo = Math.max(a.c[i] - 2, b.c[i] - 2), hi = Math.min(a.c[i] + 2, b.c[i] + 2);
-        if (lo > hi) { ok = false; break; } lane[i] = Math.round((lo + hi) / 2);
+        const ra = this._reach(a.h[i]), rb = this._reach(b.h[i]), lo = Math.max(a.c[i] - ra, b.c[i] - rb), hi = Math.min(a.c[i] + ra, b.c[i] + rb);
+        lane[i] = Math.round((lo + hi) / 2); if (lo > hi) { ok = false; break; }
       }
       if (ok) cand.push({ a, b, axis: ax, lane, gap });
     }
     cand.sort((p, q) => p.gap - q.gap);
     let left = 2 + this.depth;
     for (const l of cand) {
-      if (!left || l.a.links.length > 4 || l.b.links.length > 4 || l.a.links.includes(l.b)) continue;
+      if (!left || l.a.links.length > (l.a.huge ? 7 : 4) || l.b.links.length > (l.b.huge ? 7 : 4) || l.a.links.includes(l.b)) continue;
+      const la = this._lane(l.a, l.axis), lb = this._lane(l.b, l.axis), ln = la || lb; // 已有通路就沿用它的位置，对不上就不连
+      if (la && lb && la.some((v, i) => v !== lb[i])) continue;
+      if (ln) { if (ln.some((v, i) => i !== l.axis && (Math.abs(v - l.a.c[i]) > this._reach(l.a.h[i]) || Math.abs(v - l.b.c[i]) > this._reach(l.b.h[i])))) continue; l.lane = ln.slice(); }
       const tc = l.lane.slice(), th = [1, 1, 1, 1]; tc[l.axis] = l.a.c[l.axis] + l.a.h[l.axis] + (l.gap + 1) / 2; th[l.axis] = (l.gap - 1) / 2;
       if (R.some(r => r !== l.a && r !== l.b && [0, 1, 2, 3].every(i => Math.abs(r.c[i] - tc[i]) <= r.h[i] + th[i] + 1))) continue;
       this.links.push({ a: l.a, b: l.b, axis: l.axis, lane: l.lane, loop: true }); l.a.links.push(l.b); l.b.links.push(l.a); left--;
@@ -112,37 +165,100 @@ class Level {
   }
   _carve() {
     const C = this.cells;
-    for (const r of this.rooms) {
+    for (const r of this.secret ? [...this.rooms, this.secret] : this.rooms) {
       const { c, h } = r;
       this._box(c, h, (x, y, z, w) => {
         const d = [Math.abs(x - c[0]) / (h[0] + .5), Math.abs(y - c[1]) / (h[1] + .5), Math.abs(z - c[2]) / (h[2] + .5), Math.abs(w - c[3]) / (h[3] + .5)];
         if (r.shape === 'ball' && d[0] ** 2 + d[1] ** 2 + d[2] ** 2 + d[3] ** 2 > 1.25) return;
         if (r.shape === 'cross' && d.filter(v => v > 0.6).length > 2) return;
+        if (r.shape === 'cave' && (r.huge ? Math.max(...d) ** 4 * .75 : (d[0] ** 2 + d[1] ** 2 + d[2] ** 2 + d[3] ** 2) * .55) + this._noise(x, y, z, w) * .75 > 1) return; // 凹凸不平的洞壁
         C[cellIdx(x, y, z, w)] = T_OPEN;
       });
-      if (r !== this.start && r !== this.core && r.shape === 'box') { // 对称的 4D 立柱
-        const o = [0, 1, 2, 3].map(() => 2), free = this.ri(0, 3); // 柱体沿 free 轴贯通
-        for (let m = 0; m < 16; m++) {
-          if (m >> free & 1) continue;
-          if ((m + r.id) % 3 === 0) continue;
-          const p = c.map((v, i) => v + (m >> i & 1 ? o[i] : -o[i]));
-          for (let k = -h[free]; k <= h[free]; k++) { p[free] = c[free] + k; C[cellIdx(...p)] = T_TRIM; }
-        }
-      }
+      if (r === this.core) this._arena(r); else if (r !== this.start && r !== this.secret) this._furnish(r);
     }
-    for (const l of this.links) { // 直走廊，横截面 3×3×3
+    for (const l of this.secret ? [...this.links, this.secret.link] : this.links) { // 直走廊，横截面 3×3×3
       const s = Math.min(l.a.c[l.axis], l.b.c[l.axis]), e = Math.max(l.a.c[l.axis], l.b.c[l.axis]);
       const c = l.lane.slice(), h = [1, 1, 1, 1];
       c[l.axis] = s; h[l.axis] = 0;
       for (let k = s; k <= e; k++) { c[l.axis] = k; this._box(c, h, (x, y, z, w) => { C[cellIdx(x, y, z, w)] = T_OPEN; }); }
+      for (const r of [l.a, l.b]) if (r.huge || r.boss || r.shape === 'cave') { // 从通路口到房间中心保证有一条净空的路
+        const p = l.lane.slice(); p[l.axis] = r.c[l.axis];
+        for (let i = 0; i < 4; i++) for (;;) { this._box(p, [1, 1, 1, 1], (x, y, z, w) => { if ([x, y, z, w].every((v, k) => Math.abs(v - r.c[k]) <= r.h[k])) C[cellIdx(x, y, z, w)] = T_OPEN; }); if (p[i] === r.c[i]) break; p[i] += Math.sign(r.c[i] - p[i]); }
+      }
+      const lo = l.a.c[l.axis] < l.b.c[l.axis] ? l.a : l.b, hi = lo === l.a ? l.b : l.a, p = lo.c[l.axis] + lo.h[l.axis] + 1, q = hi.c[l.axis] - hi.h[l.axis] - 1;
+      l.box = { c: l.lane.map((v, i) => i === l.axis ? (p + q) / 2 : v), h: l.lane.map((v, i) => i === l.axis ? (q - p) / 2 : 1) };
       l.pa = l.lane.map((v, i) => (i === l.axis ? l.a.c[i] : v) + .5);
       l.pb = l.lane.map((v, i) => (i === l.axis ? l.b.c[i] : v) + .5);
     }
     // 出生点周围保证净空
     this._box(this.start.c, [1, 1, 1, 1], (x, y, z, w) => { C[cellIdx(x, y, z, w)] = T_OPEN; });
+    this._seal();
+  }
+  // 平滑的 4D 值噪声，约 0..1
+  _noise(x, y, z, w) {
+    const p = [x, y, z, w].map(v => v / 2.6 + 50), b = p.map(Math.floor), f = p.map((v, i) => { const t = v - b[i]; return t * t * (3 - 2 * t); }); let s = 0;
+    for (let m = 0; m < 16; m++) { let k = 1, n = this.seed * 131 + this.depth * 17; for (let i = 0; i < 4; i++) { const o = m >> i & 1; k *= o ? f[i] : 1 - f[i]; n = Math.imul(n ^ (b[i] + o), 0x45d9f3b + i * 2); n ^= n >>> 15; } s += k * ((n >>> 0) % 1024) / 1023; }
+    return s;
+  }
+  // 室内布置；通路和房间中心事后会重新挖通，所以这里只管造型
+  _furnish(r) {
+    const { c, h, style: s, huge } = r, C = this.cells, ri = (a, b) => this.ri(a, b);
+    const put = (x, y, z, w, t) => { const i = cellIdx(x, y, z, w); if (C[i] === T_OPEN) C[i] = t; };
+    const each = fn => this._box(c, h, (x, y, z, w) => { const t = fn(x - c[0], y - c[1], z - c[2], w - c[3]); if (t) put(x, y, z, w, t); });
+    const mod = (v, m) => (v % m + m) % m, tall = -h[1]; // y 向下为地面
+    if (s === S_ROCK) { // 石柱、从顶和底长出来的晶体
+      if (huge) each((x, y, z, w) => { const n = this._noise((x + c[0]) * .8, 7, (z + c[2]) * .8, (w + c[3]) * .8); return n > .7 ? T_WALL : 0; });
+      const k = huge ? 26 : 7;
+      for (let i = 0; i < k; i++) { const p = c.map((v, a) => v + ri(-h[a] + 1, h[a] - 1)), dir = this.rng() < .7 ? -1 : 1; let y = p[1]; while (C[cellIdx(p[0], y + dir, p[2], p[3])] === T_OPEN) y += dir; for (let q = 0, n = ri(1, huge ? 4 : 2); q < n; q++) put(p[0], y - dir * q, p[2], p[3], T_PROP); }
+    } else if (s === S_SERVER) { // 一排排机柜，上方留空
+      const u = ri(0, 1) * 2, v = 2 - u, top = huge ? Math.ceil(h[1] * .3) : 0;
+      each((...d) => mod(d[u], 4) === 2 && Math.abs(d[v]) < h[v] - (huge ? 1 : 0) && d[1] <= top && (!huge || mod(d[v], 6) > 0) && (mod(d[3], 4) !== 2 || !huge) ? T_PROP : 0);
+    } else if (s === S_PIPE) { // 纵横交错的管道；超大房间中央有主反应柱
+      if (huge) each((x, y, z, w) => Math.max(Math.abs(x), Math.abs(z)) === 3 && Math.abs(x) + Math.abs(z) < 6 && Math.abs(w) < h[3] - 1 ? T_WALL : 0);
+      for (let i = 0, n = huge ? 22 : 6; i < n; i++) { const a = ri(0, 3), p = c.map((v, b) => v + ri(-h[b], h[b])); for (let k = -h[a]; k <= h[a]; k++) { p[a] = c[a] + k; put(...p, T_PROP); } }
+    } else if (s === S_CONC) { // 台阶与箱堆；超大房间里是高低错落的掩体
+      const m = huge ? 3 : 2; each((x, y, z, w) => { const e = Math.max(Math.abs(x) - h[0], Math.abs(z) - h[2]) + m; return e > 0 && y - tall < e ? T_WALL : 0; });
+      for (let i = 0, n = huge ? 13 : 3; i < n; i++) {
+        const p = c.map((v, b) => v + ri(-h[b] + 1, h[b] - 1)), b = huge ? [ri(1, 2), ri(1, h[1]), ri(1, 2), ri(0, 2)] : [1, 1, 0, 0], t = this.rng() < .5 ? T_WALL : T_PROP;
+        for (let x = 0; x <= b[0]; x++) for (let y = 0; y <= b[1]; y++) for (let z = 0; z <= b[2]; z++) for (let w = 0; w <= b[3]; w++) { const q = [p[0] + x, c[1] + tall + y, p[2] + z, p[3] + w]; if (q.every((v, k) => Math.abs(v - c[k]) <= h[k])) put(...q, t); }
+      }
+    } else if (s === S_HEX) { // 悬浮的发光方块，对称排列
+      const o = c.map(() => ri(1, 2)); each((x, y, z, w) => Math.abs(x) === o[0] && Math.abs(y) === o[1] && Math.abs(z) === 2 && Math.abs(w) <= 1 ? T_PROP : 0);
+    } else if (huge) { // 机库：成排巨柱 + 半空的走道
+      each((x, y, z, w) => mod(x + 1, 7) < 2 && mod(z + 1, 7) < 2 && Math.abs(x) + Math.abs(z) > 3 ? T_TRIM : y === ((h[1] / 3) | 0) && (mod(x + 1, 7) < 2) !== (mod(z + 1, 7) < 2) && Math.abs(w) < 3 ? T_PROP : 0);
+    } else { // 对称的 4D 立柱，柱体沿 free 轴贯通
+      const free = ri(0, 3);
+      for (let m = 0; m < 16; m++) { if (m >> free & 1 || (m + r.id) % 3 === 0) continue; const p = c.map((v, i) => v + (m >> i & 1 ? 2 : -2)); for (let k = -h[free]; k <= h[free]; k++) { p[free] = c[free] + k; put(...p, T_TRIM); } }
+    }
+  }
+  // 反应堆竞技场：上下阶梯祭坛 + 能量柱、环形断墙、四角塔楼与横梁、靠墙的环形走道。
+  // 断墙的缺口随第四轴轮换方向，所以沿 ANA / KATA 挪一格，掩体就换了样
+  _arena(r) {
+    const { c, h } = r, C = this.cells, ry = Math.round(h[1] * .45), T = h[0] - 3, Q = h[2] - 3, ring = Math.min(h[0], h[2]) - 4;
+    this._box(c, h, (X, Y, Z, W) => {
+      const x = X - c[0], y = Y - c[1], z = Z - c[2], w = W - c[3], ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z), m = Math.max(ax, az), i = cellIdx(X, Y, Z, W); let t = 0;
+      if (Math.max(m, ay, Math.abs(w)) <= 3 && m + ay < 6) return; // 反应堆四周净空
+      const step = h[1] - ay; // 离地面 / 天花板几层
+      if (m <= 4 - step && step < 3) t = T_WALL; // 阶梯祭坛（上下各一座）
+      else if (m <= 1 && ax + az < 2) t = T_PROP; // 从祭坛通向反应堆的能量柱
+      else if (Math.abs(ax - T) <= 1 && Math.abs(az - Q) <= 1 && !(ax === T && az === Q && Math.abs(w) < 2)) t = Math.abs(ax - T) + Math.abs(az - Q) === 2 && ay % 3 === 1 ? 0 : ay % 3 === 0 && Math.abs(ax - T) + Math.abs(az - Q) === 1 ? T_PROP : T_WALL; // 四角塔楼，中空
+      else if (y === ry && (ax === T || az === Q) && m > 3) t = T_PROP; // 塔楼之间的横梁走道
+      else if (y === -ry && (ax === h[0] || az === h[2]) && (ax + az + Math.abs(w)) % 6 > 0) t = T_PROP; // 靠墙的环形窄台
+      else if (m === ring && ay < h[1] - 1 && ay > 0) { // 环形断墙，缺口随 w 换位
+        const k = ax === ring ? z : x, open = ((w % 2) + 2) % 2 ? Math.abs(k) < 2 || Math.abs(k) === ring : Math.abs(k) > 1 && Math.abs(k) < ring; if (!open && y < 2) t = y === 1 ? T_PROP : T_WALL;
+      }
+      if (t && C[i] === T_OPEN) C[i] = t;
+    });
+  }
+  // 从起点走不到的空腔全部填实
+  _seal() {
+    const C = this.cells, seen = new Uint8Array(N4), q = [this.idxOf(this.start.c)]; seen[q[0]] = 1;
+    for (let k = 0; k < q.length; k++) for (const s of STRIDE) for (const j of [q[k] + s, q[k] - s]) if (C[j] === T_OPEN && !seen[j]) { seen[j] = 1; q.push(j); }
+    for (let i = 0; i < N4; i++) if (C[i] === T_OPEN && !seen[i]) C[i] = T_WALL;
   }
   roomAt(p) {
-    return this.rooms.find(r => p.every((v, i) => v >= r.c[i] - r.h[i] - .01 && v <= r.c[i] + r.h[i] + 1.01)) || null;
+    const has = r => p.every((v, i) => v >= r.c[i] - r.h[i] - .01 && v <= r.c[i] + r.h[i] + 1.01);
+    return this.rooms.find(has) || (this.secret && has(this.secret) ? this.secret : null);
   }
 
   _lamps() {
@@ -155,10 +271,15 @@ class Level {
       if (room) inRoom.add(i);
       for (let a = 0; a < 4; a++) for (const s of [-1, 1]) {
         const j = i + s * STRIDE[a];
-        if (C[j] === T_OPEN || C[j] === T_LAMP || C[j] === T_TRIM) continue;
+        if (C[j] === T_OPEN || C[j] === T_LAMP || C[j] === T_TRIM || C[j] === T_PROP) continue;
         let k = 0;
         for (let b = 0; b < 4; b++) if (b !== a) k += ((q[b] - (room ? room.c[b] : 0)) % 3 + 3) % 3 === 0 ? 1 : 0;
-        if (room) C[j] = k === 3 && (q[a] * 7 + q[(a + 1) % 4] * 3 + q[(a + 2) % 4] * 5) % 2 === 0 ? T_LAMP : room === this.core ? T_CORE : k === 0 ? T_TRIM : T_WALL;
+        const st = room ? room.style : S_HULL, m = b => ((q[b] - room.c[b]) % 3 + 3) % 3 === 0, B = [0, 1, 2, 3].filter(b => b !== a);
+        if (room && (st === S_ROCK || st === S_SERVER || st === S_CONC || st === S_HEX)) { // 各风格自己的灯：零星晶簇 / 长灯带 / 稀疏方灯 / 密集圆灯
+          const rnd = (Math.imul(j, 0x9E3779B1) >>> 8) % 100;
+          const on = st === S_ROCK ? rnd < 5 : st === S_SERVER ? m(B[1]) && m(B[2]) && rnd < 80 : st === S_CONC ? k === 3 && rnd < 55 : k === 3;
+          C[j] = on ? T_LAMP : k === 0 && st === S_CONC ? T_TRIM : T_WALL;
+        } else if (room) C[j] = k === 3 && (q[a] * 7 + q[(a + 1) % 4] * 3 + q[(a + 2) % 4] * 5) % 2 === 0 ? T_LAMP : room === this.core ? T_CORE : k === 0 ? T_TRIM : T_WALL;
         else C[j] = k === 3 ? T_LAMP : T_TUNNEL;
       }
     }
@@ -176,7 +297,7 @@ class Level {
     const emit = new Float32Array(n * 3);
     for (let k = 0; k < n; k++) {
       const p = this.centerOf(open[k]), room = this.roomAt(p);
-      const c = room === this.core && room ? [1.5, .28, .16] : hsl(wHue(p[3]), .75, .62);
+      const c = this.neon(room).map(v => .34 + v * .52);
       emit.set(c, k * 3);
     }
     let L = new Float32Array(n * 3), M = new Float32Array(n * 3);
