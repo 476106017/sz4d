@@ -13,6 +13,7 @@ const PR = .38; // 飞船超球半径
 const PATHS = [['关', 0], ['短', 6], ['长', 40], ['永久', Infinity]]; // 轨迹档位：保留最近多少秒
 // 爆炸用敌人自己的霓虹色
 const BOOM = { drone: [.2, 1, .45], kamikaze: [1, .85, .15], turret: [1, .3, .85], heavy: [.55, 1, .15], stalker: [.76, .3, 1], anchor: [1, .84, .15], core: [1, .84, .15] };
+const HOME_TIME = 2; // 回城读条秒数
 class Game {
   constructor(seed = (Math.random() * 1e9) | 0) {
     this.seed = seed; this.depth = 0; this.score = 0; this.kills = 0; this.time = 0;
@@ -33,10 +34,10 @@ class Game {
     this.level = new Level(this.seed, this.depth);
     const L = this.level, p = this.p, rng = L.rng;
     this.path = { pts: [], edges: [], at: new Map(), has: new Map(), t: [], last: -1 };
-    this.enemies = []; this.bullets = []; this.pickups = []; this.parts = []; this.beams = []; this.lights = []; this.strikes = []; this.blasts = []; this.hard = null;
+    this.enemies = []; this.bullets = []; this.pickups = []; this.parts = []; this.beams = []; this.lights = []; this.strikes = []; this.blasts = []; this.hard = null; this.homeT = 0;
     this.portal = null; this.hole = null; this.doorHp = 45; this.flameT = 0; this.field = null; this.guideField = null; this.guideKey = ''; this.guide = null; this.trail = []; this.guideOpen = false; this.goalDist = 0; this.curAnchor = null;
     this.fieldT = 0; this.guideT = 0; this.lock = null; this.shake = 0; this.hurts = []; this.threats = []; this.nearRoom = L.start;
-    p.pos = L.start.c.map(v => v + .5); p.vel = [0, 0, 0, 0]; p.f = Frame.identity(); p.turn = p.snap = null;
+    p.pos = L.start.c.map(v => v + .5); p.vel = [0, 0, 0, 0]; p.f = Frame.identity(); p.turn = p.snap = null; p.out = false;
     p.shield = p.maxShield; p.wheel = p.slide = p.still = 0; p.invul = false; if (this.depth > 1) p.hull = Math.min(p.maxHull, p.hull + 60);
     for (const r of L.rooms) {
       if (r === L.start) continue;
@@ -52,6 +53,7 @@ class Game {
       }
       let budget = 1.6 + this.depth * .8 + rng() * 1.5 + (r.id > 2 ? .8 : 0);
       if (r.huge) budget = budget * 1.8 + 1.5; // 超大房间敌人更多，奖励也更多
+      if (this.depth === 1 && r.hops === 1) budget *= .6; // 第一扇区里紧挨起点的房间少放些敌人
       if (r.id === 1 && this.depth === 1) budget = 1;
       const costs = { drone: 1, kamikaze: .8, turret: 1.5, stalker: 1.7, heavy: 2.8 };
       const pool = ['drone', 'drone', 'kamikaze', 'turret', ...(this.depth > 1 || r.id > 3 ? ['stalker'] : []), ...(this.depth > 1 ? ['heavy'] : [])];
@@ -84,10 +86,28 @@ class Game {
   mkPickup(type, pos, id, vel) { return { type, pos: pos.slice(), vel: vel || [0, 0, 0, 0], weapon: type === 'weapon' ? id : null, mission: type === 'mission' ? id : null, f: Frame.identity(), t: Math.random() * 6 }; }
 
   // ── 每帧 ──
+  // 阳台外是无限的黑暗：飞到房间边缘就换到虚空坐标，飞回楼边再换回来。画面是连续的
+  roam() {
+    const p = this.p, L = this.level, q = L.home(p.pos), at = L.inBalcony(q, 0);
+    if (!p.out) { if (at && at.out && !L.inBalcony(q, .6)) this.cross(true); } else if (L.inBalcony(q, .8)) this.cross(false);
+  }
+  cross(out) {
+    const p = this.p, d = out ? VOID : -VOID; p.out = out; p.pos = V.mad(p.pos, [0, 0, 0, 1], d);
+    if (this.hole) this.hole.pos = V.mad(this.hole.pos, [0, 0, 0, 1], d); // 黑洞照样追出来
+    this.path.last = -1; this.hard = this.lock = null; this.fieldT = this.guideT = 0;
+  }
+  // B：读条 2 秒后回城；再按一次、移动、开火或受伤都会打断
+  callHome() { if (this.state !== 'play') return; if (this.homeT > 0) return this.stopHome(); this.homeT = 1e-6; this.homeN = 0; }
+  stopHome() { if (this.homeT > 0) { this.homeT = 0; this.msg('回城中断', '#ffb45c'); } }
+  channel(dt, inp) {
+    if (!(this.homeT > 0)) return; if (inp.fire || inp.move && V.len(inp.move) > .01) return this.stopHome();
+    this.homeT += dt; if (this.homeT >= HOME_TIME) { this.homeT = 0; return this.goHome(); }
+    if (this.homeT > this.homeN * .25) this.emit('channel', { n: this.homeN++ });
+  }
   // 传送回初始房间，姿态也恢复成开局时的朝向
   goHome() {
     const p = this.p, c = this.level.start.c.map(v => v + .5); if (this.state !== 'play') return;
-    this.burst(p.pos, [.4, 1, .8], 24, 5);
+    this.burst(p.pos, [.4, 1, .8], 24, 5); if (p.out) this.cross(false);
     p.pos = c; p.vel = [0, 0, 0, 0]; p.f = Frame.identity(); p.turn = p.snap = null; p.wheel = p.roll = p.slide = p.still = 0; p.invul = false;
     this.hard = this.lock = null; this.path.last = -1; this.fieldT = this.guideT = 0; // 轨迹从这里另起一段，不画传送的直线
     this.emit('morph', {});
@@ -95,12 +115,12 @@ class Game {
   update(dt, inp) {
     if (this.state !== 'play') return;
     dt = Math.min(dt, .034); this.time += dt;
-    if (inp.lock) this.toggleLock();
-    const p = this.p, from = p.pos; p.counterT -= dt; p.blockT -= dt;
+    if (inp.lock) this.toggleLock(); if (!this.hard) this.pullOf = null;
+    const p = this.p, from = p.pos; p.counterT -= dt; p.blockT -= dt; this.channel(dt, inp);
     this.steer(dt, inp); this.move(dt, inp); this.updateLock();
     p.motion = V.mul(V.sub(p.pos, from), 1 / dt);
     this.progress('fourth', Math.abs(V.dot(V.sub(p.pos, from), p.f.A)));
-    this.progress('move', V.dist(p.pos, from));
+    this.progress('move', V.dist(p.pos, from)); this.roam();
     this.stance(dt, inp);
     this.autoFire(dt, inp.fire);
     this.updateFields(dt);
@@ -123,9 +143,12 @@ class Game {
   // 黑洞：拿走隐藏房间的奖励后成形，直线穿墙缓缓追来。不是敌人：没有血量，不能锁定，也打不到
   updateHole(dt) {
     const s = this.level.secret, p = this.p, h = this.hole;
-    if (s && !s.open && (this.glintT = (this.glintT || 0) - dt) <= 0) { // 靠近裂墙时有金色碎光和轻响，算是提示
+    const gift = this.pickups.find(k => k.free); // 隐藏房间的奖励只要没被拿走就一直响，但只有在与它相邻的房间（以及裂墙后的通道和隐藏房间里）才听得到，越近越响、越急；墙没碎时声音从裂墙传来
+    const here = gift && s && this.level.roomAt(p.pos), near = gift && s && (here === s.link.a || here === s || !here && p.pos.every((v, i) => Math.abs(v - s.link.box.c[i] - .5) <= s.link.box.h[i] + .6));
+    if (near && (this.callT = (this.callT || 0) - dt) <= 0) { const pos = s && !s.open ? s.doorAt : gift.pos, d = V.dist(pos, p.pos); this.callT = clamp(.9 + d * .06, .9, 2.6); this.emit('glint', { pos, dist: d }); }
+    if (s && !s.open && (this.glintT = (this.glintT || 0) - dt) <= 0) { // 靠近裂墙时有金色碎光
       this.glintT = .22; const d = V.dist(s.doorAt, p.pos);
-      if (d < 9) { const i = s.door[Math.floor(Math.random() * s.door.length)], c = V.lerp(this.level.centerOf(i), s.link.a.c.map(v => v + .5), .12); if (!this.level.solidAt(c)) this.burst(c, NEON.Y, 1, .5); if (Math.random() < .07) this.emit('glint', { pos: s.doorAt, dist: d }); }
+      if (d < 9) { const i = s.door[Math.floor(Math.random() * s.door.length)], c = V.lerp(this.level.centerOf(i), s.link.a.c.map(v => v + .5), .12); if (!this.level.solidAt(c)) this.burst(c, NEON.Y, 1, .5); }
     }
     if (!h) return;
     h.t += dt; const to = V.sub(p.pos, h.pos), d = V.len(to), grow = clamp(h.t / 3, 0, 1); h.r = Math.min(1.5, .18 * grow + Math.max(0, h.t - 3) * .006); // 刚出现只有拳头大，约 3 分半长到最大
@@ -190,11 +213,18 @@ class Game {
     const l = all.find(l => p.every((v, i) => Math.abs(v - l.box.c[i] - .5) <= l.box.h[i] + .6)); // 在走廊里：两头
     return l ? [l.a, l.b].map(r => ({ pos: mouth(l, r, 0), to: r, axis: l.axis })) : [];
   }
+  // 锁定的牵引：刚锁上时缓缓转过去（起步柔和，最快约 75°/秒），对齐之后才紧跟目标
+  pull(id, ang, k, cap, dt) {
+    if (this.pullOf !== this.hard) { this.pullOf = this.hard; this.pullAt = this.time; this.held = {}; }
+    const age = this.time - this.pullAt + dt; ang = Math.max(0, ang); if (ang < .05) this.held[id] = true;
+    if (!this.held[id]) { k = Math.min(k, 6); cap = Math.min(cap, 1.3 * Math.min(1, age / .35) + Math.max(0, age - 3)); } // 追不上快速目标时逐渐加力
+    return Math.min(ang * (1 - Math.exp(-k * dt)), dt * cap);
+  }
   // 只在切片内转向，把机头对准目标在当前切片里的投影
   focus(t, dt, k = 9) {
     const f = this.p.f, l = this.local(t), h = Math.hypot(l[0], l[1]); if (Math.hypot(h, l[2]) < .4) return;
     const u = h > 1e-4 ? [l[0] / h, l[1] / h, 0, 0] : [1, 0, 0, 0], ang = Math.atan2(h, l[2]);
-    Frame.turnWorld(f, f.F.slice(), Frame.world(f, u), Math.min(ang * (1 - Math.exp(-k * dt)), dt * 4.5)); this.p.snap = null;
+    Frame.turnWorld(f, f.F.slice(), Frame.world(f, u), this.hard ? this.pull('aim', ang, k, 4.5, dt) : Math.min(ang * (1 - Math.exp(-k * dt)), dt * 4.5)); this.p.snap = null;
   }
   steerEasy(dt, inp) {
     const p = this.p, f = p.f;
@@ -237,9 +267,9 @@ class Game {
   }
   // 锁定敌人：只负责第四轴（把它转进当前切片）并让它留在视野里，准星要玩家自己瞄
   assist(e, dt) {
-    const f = this.p.f, ang = this.rotateInto(e.pos, 0); this.rotateInto(e.pos, Math.min(Math.abs(ang) * (1 - Math.exp(-12 * dt)), dt * 2.8));
+    const f = this.p.f, ang = this.rotateInto(e.pos, 0); this.rotateInto(e.pos, this.pull('ana', Math.abs(ang), 12, 2.8, dt));
     const l = this.local(e.pos), h = Math.hypot(l[0], l[1]), scr = Math.atan2(h, l[2]);
-    if (scr > .3 && h > 1e-4 && !this.auto) Frame.turnWorld(f, f.F.slice(), Frame.world(f, [l[0] / h, l[1] / h, 0, 0]), Math.min((scr - .3) * (1 - Math.exp(-9 * dt)), dt * 4));
+    if (scr > .3 && h > 1e-4 && !this.auto) Frame.turnWorld(f, f.F.slice(), Frame.world(f, [l[0] / h, l[1] / h, 0, 0]), this.pull('aim', scr - .3, 9, 4, dt));
     this.p.snap = null; this.p.wheel = 0;
   }
   // 锁定掉落物：沿 4D 最短弧把机头转向目标，目标因此同时居中并落入切片
@@ -247,7 +277,7 @@ class Game {
     const f = this.p.f, d = V.norm(V.sub(t, this.p.pos)), c = clamp(V.dot(d, f.F), -1, 1), v = V.mad(d, f.F, -c), l = V.len(v);
     if (l < 1e-4 || V.dist(t, this.p.pos) < .5) return;
     const ang = Math.atan2(l, c);
-    Frame.turnWorld(f, f.F.slice(), V.mul(v, 1 / l), Math.min(ang * (1 - Math.exp(-9 * dt)), dt * 4.5));
+    Frame.turnWorld(f, f.F.slice(), V.mul(v, 1 / l), this.pull('aim', ang, 9, 4.5, dt));
     this.p.snap = null; this.p.wheel = 0;
   }
   // 选锁定目标：有视线的敌人或掉落物，优先靠近准星（按投影位置，线框幽灵也算）与距离近的
@@ -299,6 +329,7 @@ class Game {
   }
   // 飞行轨迹：每个体素最多一个点，走回头路会并入旧点，所以是一张图而不是越缠越乱的线
   track4() {
+    if (this.p.out) return; // 虚空里不记轨迹
     const P = this.path, pos = this.p.pos, last = P.pts[P.last];
     if (last && V.dist(last, pos) < .75) { P.t[P.last] = this.time; return; }
     const cell = this.level.idxOf(pos); let i = P.at.get(cell);
@@ -467,6 +498,7 @@ class Game {
   updateFields(dt) {
     this.fieldT -= dt; this.guideT -= dt;
     if (this.fieldT <= 0) { this.fieldT = .45; this.field = this.level.flow(this.field, this.p.pos, 20); }
+    if (this.p.out) { this.goal = null; this.guide = null; this.trail = []; return; } // 虚空里没有路可指
     // 导航：到当前目标的 4D 最短路径
     const o = this.objective(); this.goal = o;
     if (!this.guideOpen) { // 先自由探索：探明一半房间，或摧毁全部相位锚后才开启导航
@@ -485,7 +517,7 @@ class Game {
   route(field) { // 沿距离场取接下来的路径，以及其中最远的可直视点
     const trail = []; let i = this.level.idxOf(this.p.pos), guide = null;
     for (let k = 0; k < 26; k++) { i = this.level.next(field, i); if (i < 0) break; trail.push(this.level.centerOf(i)); }
-    for (const c of trail) if (this.level.los(this.p.pos, c)) guide = c;
+    if (this.level.cells[this.level.idxOf(this.p.pos)] < 16) for (const c of trail) { const d = V.sub(c, this.p.pos), l = V.len(d); if (l < 1e-6 || this.level.raycast(this.p.pos, V.mul(d, 1 / l), l, true) >= l) guide = c; }
     return { trail, guide: guide || trail[0] || null };
   }
   objective() {
@@ -701,6 +733,7 @@ class Game {
     if (p.invul || p.brave && by && by.fresh > 0) { p.blockT = .35; this.burst(src === p.pos ? p.pos : V.mad(p.pos, V.norm(V.sub(src, p.pos)), .6), [1, .86, .2], 6, 3); return this.emit('deflect', {}); }
     const s = Math.min(p.shield, dmg); p.shield -= s; p.hull -= dmg - s; p.shieldDelay = 3.5;
     this.shake = Math.min(1, this.shake + dmg * .025); this.hurts.push({ pos: src.slice(), t: 1 }); this.emit('hurt', { hull: dmg > s });
+    this.stopHome();
     if (p.hull <= 0) { p.hull = 0; this.state = 'dead'; this.explode(p.pos, [1, .84, .15], 2.5); this.emit('dead', {}); return; }
     for (const m of p.missions) if (MISSIONS[m.id].reset) m.n = 0;
     if (!env) this.counter(by);

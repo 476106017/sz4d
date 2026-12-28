@@ -71,7 +71,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Escape') { if (mode === 'play') return pause(); if (mode === 'pause' && performance.now() - pausedAt > 300) return play(); return; } // 浏览器释放鼠标的那次 Esc 不算“继续”
   if (mode === 'play') keys[e.code] = true;
   if (mode !== 'play') return;
-  ({ KeyX: () => { once.quick = 1; }, KeyZ: () => { once.quick = -1; }, KeyG: () => { once.level = true; }, KeyN: () => { G.guideOn = !G.guideOn; }, KeyT: () => { setPath((pathLv + 1) % PATHS.length); hud.msgs.push({ text: '轨迹：' + PATHS[pathLv][0], t: 2 }); }, KeyB: () => { G.goHome(); }, KeyP: () => { setPip(!pip); }, KeyM: () => { snd.on = !snd.on; hud.msgs.push({ text: snd.on ? '声音：开' : '声音：关', t: 2 }); }, KeyH: () => { hintI = 99; localStorage.sz4dHints2 = 'done'; } })[e.code]?.();
+  ({ KeyX: () => { once.quick = 1; }, KeyZ: () => { once.quick = -1; }, KeyG: () => { once.level = true; }, KeyN: () => { G.guideOn = !G.guideOn; }, KeyT: () => { setPath((pathLv + 1) % PATHS.length); hud.msgs.push({ text: '轨迹：' + PATHS[pathLv][0], t: 2 }); }, KeyB: () => { G.callHome(); }, KeyP: () => { setPip(!pip); }, KeyM: () => { snd.on = !snd.on; hud.msgs.push({ text: snd.on ? '声音：开' : '声音：关', t: 2 }); }, KeyH: () => { hintI = 99; localStorage.sz4dHints2 = 'done'; } })[e.code]?.();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('mousemove', e => { if (mode !== 'play') return; const x = clamp(e.movementX, -250, 250), y = clamp(e.movementY, -250, 250); if (btn[2] && !easy) { acc.ta += x; acc.tilt += y; } else { acc.yaw += x; acc.pitch += y; } });

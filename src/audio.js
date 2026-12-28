@@ -55,13 +55,14 @@ class Sound {
       case 'hurt': this.noise(.2, 1200, 200, .35); this.tone(200, 70, .2, 'sawtooth', .16); break;
       case 'pickup': this.tone(620, 1240, .1, 'sine', .1); break;
       case 'alert': this.tone(700, 700, .07, 'square', .06); this.tone(930, 930, .09, 'square', .06, .09); break;
+      case 'channel': this.tone(300 + e.n * 70, 330 + e.n * 75, .24, 'sine', .07); this.tone(600 + e.n * 140, 640 + e.n * 150, .18, 'triangle', .025, .06); break;
       case 'morph': this.tone(110, 440, .5, 'sine', .15); this.tone(443, 112, .5, 'sine', .1); break;
       case 'empty': this.tone(140, 120, .06, 'square', .08); break;
       case 'lock': this.tone(900, 900, .05, 'square', .06); this.tone(1350, 1350, .08, 'square', .06, .06); break;
       case 'unlock': this.tone(700, 420, .1, 'square', .05); break;
       case 'doorhit': this.noise(.09, 1600, 300, .25); break;
       case 'door': this.noise(1.1, 1800, 70, .55); for (let i = 0; i < 5; i++) this.noise(.12, 2600 - i * 350, 300, .22, .08 + i * .11); this.tone(330, 660, .7, 'triangle', .1, .35); break;
-      case 'glint': this.tone(2093, 2080, .5, 'sine', .035 * far + .01); this.tone(3136, 3120, .4, 'sine', .02, .07); break;
+      case 'glint': this.tone(2093, 2080, .5, 'sine', .06 * far + .008); this.tone(3136, 3120, .4, 'sine', .035 * far + .004, .07); break;
       case 'rare': [1175, 1568, 1976].forEach((f, i) => this.tone(f, f, .3, 'triangle', .07, i * .07)); break;
       case 'holeborn': this.tone(220, 32, 2.8, 'sine', .4); this.noise(2.8, 1400, 60, .35, 0, 4, 'bandpass'); break;
       case 'hole': { const g = 1.4 / (1 + (e.dist / 7) ** 2) + .1; this.tone(58, 41, 1.9, 'sine', .34 * g); this.tone(87, 60, 1.7, 'triangle', .13 * g, .1); this.noise(1.8, 210, 95, .5 * g, 0, 7, 'bandpass'); break; } // 低沉空洞的呜咽，越近越响

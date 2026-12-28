@@ -1,7 +1,7 @@
 // node test/run.js —— 数学/关卡/模型校验 + 机器人通关模拟
 const fs = require('fs'), path = require('path'), assert = require('assert');
-const src = ['math4', 'level', 'models', 'weapons', 'game'].map(f => fs.readFileSync(path.join(__dirname, '../src', f + '.js'), 'utf8').replace("'use strict';", '')).join('\n');
-const { V, Frame, Level, Poly, Models, sliceModel, Game, N, WEAPONS, MAXLV, MISSIONS } = new Function(src + '\nreturn {V,Frame,Level,Poly,Models,sliceModel,Game,N,WEAPONS,MAXLV,MISSIONS}')();
+const src = ['math4', 'furniture', 'level', 'models', 'weapons', 'game'].map(f => fs.readFileSync(path.join(__dirname, '../src', f + '.js'), 'utf8').replace("'use strict';", '')).join('\n');
+const { V, Frame, Level, Poly, Models, sliceModel, Game, N, WEAPONS, MAXLV, MISSIONS, STRIDE, rotXZ, cellIdx, S_BALC, S_MEET, T_VOID, VOID } = new Function(src + '\nreturn {V,Frame,Level,Poly,Models,sliceModel,Game,N,WEAPONS,MAXLV,MISSIONS,STRIDE,rotXZ,cellIdx,S_BALC,S_MEET,T_VOID,VOID}')();
 
 function unit() {
 { // 旋转
@@ -48,9 +48,39 @@ function unit() {
     assert(L.rooms.every(r => !L.solidAt(r.c.map(v => v + .5)))); huge += L.rooms.filter(r => r.huge).length; if (L.core.boss) { bossN++; bossV += L.core.h[0] * 2 + 1; assert(L.core.links.length === 1); } { const [x, y, z, w] = L.core.c; for (const d of [-2, 2]) assert(!L.solid(x + d, y, z, w) && !L.solid(x, y + d, z, w) && !L.solid(x, y, z + d, w) && !L.solid(x, y, z, w + d), '反应堆被围死'); } for (const r of L.rooms) styles[r.style] = (styles[r.style] || 0) + 1; clashN += L.links.filter(l => l.a.style === l.b.style).length;
     for (const i of L.open) { const p = L.centerOf(i); assert(p.every(v => v > 1 && v < N - 1), '挖穿边界'); }
   }
-  assert(huge >= 24, '超大房间太少 ' + huge); assert(styles.length === 7 && Math.min(...styles) >= 24, '风格不均 ' + styles);
+  assert(huge >= 24, '超大房间太少 ' + huge); assert(styles.length === 13 && Math.min(...styles.slice(0, 6)) >= 40 && styles.slice(6).every(v => v === 24), '风格不均 ' + styles);
   assert(bossN === 24, '反应堆竞技场没放下 ' + bossN); console.log(`  反应堆竞技场平均宽 ${(bossV / 24).toFixed(1)}`);
   console.log(`  超大房间平均 ${(huge / 24).toFixed(1)} 个，风格分布 ${styles}，相邻同风格 ${clashN} 处`);
+  { // 家具：射线、碰撞、点是否在内三者一致；阳台外侧能飞出去，边界是虚空；栏杆挡得住但翻得过
+    const L = new Level(3, 1), near = L.open.filter(i => STRIDE.some(s => L.cells[i + s] >= 16 || L.cells[i - s] >= 16)); let hit = 0, thru = 0, graze = 0; assert(near.length > 500);
+    for (let k = 0; k < 4000; k++) {
+      const p = L.centerOf(near[k * 7919 % near.length]).map(v => v + Math.random() * .8 - .4), d = V.rand(), t = L.raycast(p, d, 6); let u = 0; while (u < 6 && !L.solidAt(V.mad(p, d, u))) u += .004;
+      assert(t <= u + 1e-6, `射线穿过了家具 ${t} ${u}`); if (u - t > .02) { let any = false; for (let e = -.003; e <= .003; e += .0005) any = any || L.solidAt(V.mad(p, d, t + e)); if (!any) graze++; }
+      const _ = 0; if (t < 3 && L.cells[L.idxOf(V.mad(p, d, t + 1e-4))] >= 16) hit++; else thru++; const q = L.centerOf(near[k * 7919 % near.length]); for (let n = 0; n < 30; n++) { for (let i = 0; i < 4; i++) q[i] += d[i] * .11; L.collide(q, .4, d); assert(!L.solidAt(q), '飞进了家具里'); }
+    }
+    assert(graze < 12, '射线打中了空气 ' + graze); // 擦着棱角的极少数除外
+    assert(hit > 300 && thru > 300, `${hit} ${thru}`);
+    for (let s = 1; s <= 6; s++) { const L = new Level(s, s), b = L.rooms.find(r => r.theme === S_BALC), at = (x, y, z) => { const [X, Z] = rotXZ(x, z, b.rot); return [b.c[0] + X, b.c[1] + y, b.c[2] + Z, b.c[3]]; }; assert(L.flow(null, L.start.c.map(v => v + .5)).d[cellIdx(...at(5, 4, 6))] > 0, '飞不到阳台外面'); for (const p of [at(0, 0, 8), at(7, 0, 5), at(0, 6, 5), at(0, -6, 5)]) assert.strictEqual(L.cells[cellIdx(...p)], T_VOID); assert(L.cells[cellIdx(...at(0, -2, 3))] >= 16 && !L.solid(...at(0, -1, 3))); assert(b.links.length === 1); }
+    for (let s = 1; s <= 12; s++) { const L = new Level(s, 1 + s % 6), m = L.rooms.find(r => r.theme === S_MEET), n = L.cells.reduce((a, v) => a + (v >= 16), 0); assert(m && n > 1500 && L.rooms.length < 24); let miss = 0; for (let x = -3; x <= 3; x++) { const [X, Z] = rotXZ(x, -9, m.rot); if (L.cells[cellIdx(m.c[0] + X, m.c[1], m.c[2] + Z, m.c[3])] < 16) miss++; } assert(miss <= 3, '黑板缺了 ' + miss); }
+    console.log(`✓ 主题房间与家具（射线打中家具 ${hit} 次）`);
+  }
+  { // 阳台外的无限黑暗：能一直飞、什么都碰不到、敌人看不见；能飞回来，也能回城
+    for (let seed = 1; seed <= 6; seed++) {
+      const g = new Game(seed), L = g.level, b = L.balcony; assert(b, '没有阳台'); g.god = true; g.pickups = []; const [fx, fz] = rotXZ(0, 1, b.rot), F = [fx, 0, fz, 0];
+      const start = () => { g.p.pos = [b.c[0] + .5 + fx * 4, b.c[1] + 1.5, b.c[2] + .5 + fz * 4, b.c[3] + .5]; g.p.vel = [0, 0, 0, 0]; g.p.f = { R: [fz, 0, -fx, 0], U: [0, 1, 0, 0], F: F.slice(), A: [0, 0, 0, 1] }; assert(!L.solidAt(g.p.pos)); };
+      const run = (n, move) => { for (let i = 0; i < n; i++) { g.update(1 / 60, { move }); assert(g.p.pos.every(Number.isFinite) && !L.solidAt(g.p.pos), '虚空里撞墙'); } };
+      start(); assert(!g.p.out); const from = g.p.pos.slice(); run(60 * 40, [0, 0, 1, 0]); assert(g.p.out && g.p.pos[3] > VOID / 2); const gone = V.dist(L.home(g.p.pos), from); assert(gone > 150, '飞不远 ' + gone);
+      assert(!g.goal && !g.guide && g.passages().length === 0 && g.exits().length === 0 && g.enemies.every(e => !e.los), '虚空里还有东西看得见你');
+      assert(L.raycast(g.p.pos, F, 60) === 60 && L.raycast(g.p.pos, F.map(v => -v), 40) === 40);
+      g.p.vel = [0, 0, 0, 0]; run(60 * 40, [0, 0, -1, 0]); assert(!g.p.out && g.p.pos[3] < 48 && L.roomAt(g.p.pos) === b, '飞不回阳台 ' + g.p.pos);
+      start(); run(60 * 5, [0, 0, 1, 0]); assert(g.p.out); g.callHome(); run(150, [0, 0, 0, 0]); assert(!g.p.out && V.dist(g.p.pos, L.start.c.map(v => v + .5)) < .1);
+      for (const [dir, k] of [[[0, 1, 0, 0], 'U'], [[fz, 0, -fx, 0], 'R']]) { start(); run(60 * 6, k === 'U' ? [0, 1, 0, 0] : [1, 0, 0, 0]); assert(g.p.out, '向' + k + '飞不出去'); g.cross(false); }
+      start(); run(60 * 6, [0, 0, 0, 1]); assert(g.p.out, '沿第四轴飞不出去');
+      { const at = (x, y, z) => { const [X, Z] = rotXZ(x, z, b.rot); return [b.c[0] + .5 + X, b.c[1] + .5 + y, b.c[2] + .5 + Z, b.c[3] + .5 + VOID]; }; let walls = 0; for (let x = -3; x <= 3; x++) for (let y = -2; y <= 2; y++) walls += L.solid(...at(x, y, -8));
+        assert(walls >= 20, '楼的后墙是敞开的 ' + walls); assert(!L.solid(...at(0, 0, 9)) && !L.solid(...at(8, 0, 3)) && !L.solid(...at(0, 7, 3))); }
+    }
+    console.log('✓ 阳台外的无限虚空');
+  }
   console.log(`✓ 关卡生成 平均 ${(ms / 24) | 0}ms，ana 走廊占 ${(wl / tl * 100) | 0}%；平均 ${(rooms / 24).toFixed(1)} 房间，${(forks / rooms * 100) | 0}% 是三岔以上，${(loops / 24).toFixed(1)} 条环路，反应堆深 ${(hops / 24).toFixed(1)} 步`);
   assert(forks / rooms > .3, '岔路不够多');
 }
@@ -80,7 +110,7 @@ for (const id in WEAPONS) { // 单武器靶场：每把武器单独都能造成�
     assert(Math.abs((g.p.pos[3] - c[3]) * s - .5) < .02 && Math.hypot(...[0, 1, 2].map(i => g.p.pos[i] - c[i])) < 1e-6, '滚轮平移 ' + g.p.pos); assert(V.dist(g.p.f.F, f0.F) < 1e-6);
     for (let i = 0; i < 200; i++) g.update(1 / 60, { wheel: Math.PI / 24 }); assert(!g.level.solidAt(g.p.pos)); for (let i = 0; i < 90; i++) g.update(1 / 60, {}); assert(g.p.slide === 0);
     g.p.pos = c.slice(); const d = V.rand(); if (Math.hypot(d[0], d[1], d[2]) < .3) continue; g.addEnemy('turret', V.mad(c, d, 2.9), g.level.start); const e = g.enemies[0]; e.los = true; g.update(1 / 60, { lock: true }); assert(g.hard === e);
-    for (let i = 0; i < 120; i++) g.update(1 / 60, {}); const l = g.local(e.pos); assert(g.p.f.F[3] === 0 && l[2] > 0 && Math.hypot(l[0], l[1]) < .15 && Math.abs(Math.abs(l[3]) - Math.abs(d[3] * 2.9)) < .05, '投影未居中 ' + l);
+    for (let i = 0; i < 300; i++) g.update(1 / 60, {}); const l = g.local(e.pos); assert(g.p.f.F[3] === 0 && l[2] > 0 && Math.hypot(l[0], l[1]) < .15 && Math.abs(Math.abs(l[3]) - Math.abs(d[3] * 2.9)) < .05, '投影未居中 ' + l);
   }
   console.log('✓ 简单模式');
 }
@@ -173,7 +203,7 @@ for (const id in WEAPONS) { // 单武器靶场：每把武器单独都能造成�
   const watch = (type, secs = 14, z = 6) => {
     const g = new Game(5); g.god = true; g.enemies = []; g.pickups = []; g.p.weapons = [];
     // 大房间里找一对同切片、互相看得见、相距约 z 格的位置
-    const L = g.level, big = L.rooms.find(r => r.huge) || L.core; let at = null;
+    const L = g.level, big = L.rooms.find(r => r.huge && !r.theme) || L.core; let at = null;
     for (let i = 0; i < 20000 && !at; i++) { const a = L.spot(big, 1, 0), b = L.spot(big, 1, 0); b[3] = a[3]; if (!L.solidAt(b) && Math.abs(V.dist(a, b) - z) < .7 && L.los(a, b) && !L.collide(a.slice(), .9, [0, 0, 0, 0]) && !L.collide(b.slice(), .9, [0, 0, 0, 0])) at = [a, b]; }
     assert(at, '大房间里没有合适的站位'); g.p.pos = at[0];
     g.addEnemy(type, at[1], big); const e = g.enemies[0]; e.alert = true; e.hp = e.max = 1e9;
@@ -189,7 +219,7 @@ for (const id in WEAPONS) { // 单武器靶场：每把武器单独都能造成�
   for (const easy of [false, true]) { // 潜行者开枪后有几率（不是每次）溜出切片，过几秒会回来
     let shots = 0, slips = 0, out = 0, back = 0; // 在第四轴最宽的房间里
     for (let k = 0; k < 8; k++) {
-      const g = new Game(5); g.god = true; g.setEasy(easy); g.enemies = []; g.pickups = []; g.p.weapons = []; { const big = g.level.rooms.slice(1).sort((a, b) => b.h[3] - a.h[3])[0]; g.p.pos = g.level.spot(big, 1, 0); g.addEnemy('stalker', g.level.spot(big, 1, 0), big); } const e = g.enemies[0]; e.alert = true; e.hp = e.max = 1e9; let gone = false;
+      const g = new Game(5); g.god = true; g.setEasy(easy); g.enemies = []; g.pickups = []; g.p.weapons = []; { const big = g.level.rooms.slice(1).filter(r => !r.theme && !r.boss).sort((a, b) => b.h[3] - a.h[3])[0]; let a, b; for (let i = 0; i < 5000; i++) { a = g.level.spot(big, 1, 0); b = g.level.spot(big, 1, 0); if (V.dist(a, b) > 3 && g.level.los(a, b)) break; } g.p.pos = a; g.addEnemy('stalker', b, big); } const e = g.enemies[0]; e.alert = true; e.hp = e.max = 1e9; let gone = false;
       for (let i = 0; i < 60 * 45; i++) { g.events.length = 0; g.update(1 / 60, {}); for (const q of g.events) if (q.type === 'eshoot') { if (q.w === 'stalker') shots++; if (q.w === 'slip') slips++; } const o = Math.abs(g.local(e.pos)[3]); if (!gone && o > 1.4) { gone = true; out++; } if (gone && o < e.d.r) { gone = false; back++; } assert(!g.level.solidAt(e.pos), '潜行者进墙'); }
     }
     assert(slips >= 6 && slips < shots * .7 && out >= slips * .7 && back >= out - 8 && back >= 3, `潜行者溜走 easy=${easy} 开枪${shots} 溜走${slips} 离开${out} 回来${back}`); console.log(`  潜行者${easy ? '（简单）' : ''}：开枪 ${shots} 次，溜走 ${slips} 次，回来 ${back} 次`);
@@ -223,6 +253,13 @@ for (const id in WEAPONS) { // 单武器靶场：每把武器单独都能造成�
     p.pos = g.level.start.c.map(v => v + .5); const d0 = V.dist(g.hole.pos, p.pos); run(240); const d1 = V.dist(g.hole.pos, p.pos), v = (d0 - d1) / 4; assert(d0 < 12 || v > .6 && v < 1.5, '黑洞速度 ' + v);
     let t = 0; while (g.state === 'play' && t < 60 * 60) { g.p.vel = [0, 0, 0, 0]; if (V.dist(g.hole.pos, p.pos) < g.hole.r * 3 + .4) t++; g.update(1 / 60, {}); if (g.time > 200) break; } assert(g.state === 'dead' && t < 60 * 10, `黑洞没追上或掉血太慢 ${g.state} ${t / 60}`);
   }
+  { // 奖励没拿走就一直响，但只在相邻房间、裂墙后的通道和隐藏房间里；拿走就停
+    const g = new Game(5), s = g.level.secret; g.god = true; g.enemies = []; g.p.weapons = []; const k = g.pickups.find(k => k.free); g.pickups = [k]; let n = 0, src = null; const emit = g.emit.bind(g); g.emit = (t, e) => { if (t === 'glint') { n++; src = e.pos; } emit(t, e); };
+    const count = pos => { n = 0; g.callT = 0; for (let i = 0; i < 1200; i++) { g.p.pos = pos.slice(); g.updateHole(1 / 60); } return n; };
+const A = s.link.a, mid = r => r.c.map(v => v + .5); for (const r of g.level.rooms) assert(count(mid(r)) > 0 === (r === A), '不相邻的房间也听得到，或相邻的听不到');
+    assert(count(mid(A)) >= 7 && src === s.doorAt); g.level.openDoor(); assert(count(mid(A)) >= 7 && src === k.pos, '开门后不响了'); assert(count(s.doorAt) >= 7 && count(mid(s)) >= 7, '通道或隐藏房间里听不到');
+    g.reap(k); g.pickups = g.pickups.filter(q => q !== k); assert(count(mid(A)) === 0 && count(mid(s)) === 0, '拿走后还在响');
+  }
   { const { g } = go('pulse'); g.enemies = []; g.p.weapons = []; g.reap(g.mkPickup('mission', g.p.pos, 'kill')); const R = []; for (let i = 0; i < 60 * 260; i++) { if (i % 60 === 0 && [4, 60, 120, 250].includes(i / 60)) R.push(+g.hole.r.toFixed(2)); g.fieldT = g.guideT = 9; g.update(1 / 60, {}); } assert(R[0] < .25 && R[1] > R[0] * 2 && R[2] > R[1] * 1.4 && R[3] === 1.5, '黑洞没有由小变大 ' + R); console.log('  黑洞半径（4 / 60 / 120 / 250 秒）：' + R.join(' → ')); g.nextLevel(); assert(!g.hole); }
   { // 黑洞也伤敌：近的掉血直到死，远的没事，不惊动敌人；反应堆护盾没破就不受影响；体积越大越疼
     const lost = (r, dist, type = 'turret') => { const g = new Game(5), at = g.level.start.c.map(v => v + .5); g.god = true; g.enemies = []; g.pickups = []; g.p.weapons = []; g.p.pos = g.level.spot(g.level.rooms[1]); g.addEnemy(type, V.add(at, [0, 0, dist, 0]), g.level.start); const e = g.enemies[0]; e.hp = e.max = 1e6; g.hole = { pos: at, r, t: 3 + (r - .18) / .006, hum: 9 }; for (let i = 0; i < 60; i++) { g.hole.pos = at; e.pos = V.add(at, [0, 0, dist, 0]); g.updateHole(1 / 60); } assert(!e.alert && !g.hitMark); return 1e6 - e.hp; };
@@ -244,11 +281,11 @@ for (const id in WEAPONS) { // 单武器靶场：每把武器单独都能造成�
 }
 { // 稀有怪：会出现；更大更厚；必掉东西；各有强化招式
   let rare = 0, tot = 0; for (let s = 1; s <= 4; s++) { const g = new Game(s); for (let d = 0; d < 3; d++) { rare += g.enemies.filter(e => e.rare).length; tot += g.enemies.length; g.nextLevel(); } } assert(rare > tot * .03 && rare < tot * .14, `稀有怪比例 ${rare}/${tot}`);
-  const mk = (type, z = 6, on = true) => { const g = new Game(5); g.god = true; g.enemies = []; g.pickups = []; g.p.weapons = []; const L = g.level, big = L.rooms.find(r => r.huge) || L.core; let at = null; for (let i = 0; i < 20000 && !at; i++) { const a = L.spot(big, 1, 0), b = L.spot(big, 1, 0); b[3] = a[3]; if (!L.solidAt(b) && Math.abs(V.dist(a, b) - z) < .7 && L.los(a, b)) at = [a, b]; } g.p.pos = at[0]; g.addEnemy(type, at[1], big); const e = g.enemies[0]; if (on) g.rarify(e); e.alert = true; return { g, e }; };
+  const mk = (type, z = 6, on = true) => { const g = new Game(5); g.god = true; g.enemies = []; g.pickups = []; g.p.weapons = []; const L = g.level, big = L.rooms.find(r => r.huge && !r.theme) || L.core; let at = null; for (let i = 0; i < 20000 && !at; i++) { const a = L.spot(big, 1, 0), b = L.spot(big, 1, 0); b[3] = a[3]; if (!L.solidAt(b) && Math.abs(V.dist(a, b) - z) < .7 && L.los(a, b)) at = [a, b]; } g.p.pos = at[0]; g.addEnemy(type, at[1], big); const e = g.enemies[0]; if (on) g.rarify(e); e.alert = true; return { g, e }; };
   for (const type of ['drone', 'kamikaze', 'turret', 'heavy', 'stalker']) for (let i = 0; i < 12; i++) { const { g, e } = mk(type), n = mk(type, 6, false).e; assert(e.d.r > n.d.r * 1.4 && e.hp > n.hp * 2 && !n.rare && n.d !== e.d); g.damage(e, 1e9, e.pos); assert(g.pickups.length === 1, type + ' 稀有怪没掉东西'); assert(g.enemies.filter(q => q.hp > 0).length === (type === 'drone' ? 2 : 0)); for (const q of g.enemies) assert(!g.level.solidAt(q.pos)); }
   { const { g, e } = mk('kamikaze'); e.hp = e.max; g.p.pos = V.mad(e.pos, [0, 0, 1, 0], .5); let got = 0; const loot = g.loot.bind(g); g.loot = q => { got++; loot(q); }; g.update(1 / 60, {}); assert(e.hp <= 0 && got === 1, '稀有自爆体自爆后没掉东西'); }
   { let hit = 0, still = 0; const { g, e } = mk('turret'); e.hp = 1e9; g.hurt = () => { hit++; }; for (let i = 0; i < 60 * 12; i++) { g.update(1 / 60, {}); if (e.laser > 0) still++; } assert(hit > 10 && still > 60, `激光 ${hit} ${still}`); }
-  { let far = [0, 0]; for (const on of [true, false]) for (let k = 0; k < 6; k++) { const { g, e } = mk('stalker', 5, on); e.hp = 1e9; for (let i = 0; i < 60 * 25; i++) { g.update(1 / 60, {}); assert(!g.level.solidAt(e.pos)); far[+on] += Math.abs(g.local(e.pos)[3]) / 9000; } } assert(far[1] > far[0] * 1.3, '稀有潜行者没有更爱往第四维跑 ' + far); console.log(`  潜行者平均偏离切片：普通 ${far[0].toFixed(2)}，稀有 ${far[1].toFixed(2)}`); }
+  { let far = [0, 0]; for (const on of [true, false]) for (let k = 0; k < 14; k++) { const { g, e } = mk('stalker', 5, on); e.hp = 1e9; for (let i = 0; i < 60 * 25; i++) { g.update(1 / 60, {}); assert(!g.level.solidAt(e.pos)); far[+on] += Math.abs(g.local(e.pos)[3]) / 21000; } } assert(far[1] > far[0] * 1.3, '稀有潜行者没有更爱往第四维跑 ' + far); console.log(`  潜行者平均偏离切片：普通 ${far[0].toFixed(2)}，稀有 ${far[1].toFixed(2)}`); }
   console.log(`✓ 稀有怪（占 ${(rare / tot * 100).toFixed(1)}%）`);
 }
 { // 弹射弹：穿透敌人、撞墙反弹、始终留在发射时的切片内
@@ -273,16 +310,19 @@ for (const id in WEAPONS) { // 单武器靶场：每把武器单独都能造成�
 }
 { // B：传送回初始房间，轨迹不会连出一条穿墙直线
   const g = new Game(5), home = g.level.start.c.map(v => v + .5), far = g.level.rooms.find(r => r.hops >= 2); g.god = true; g.enemies = []; g.update(1 / 60, {});
-  g.path.last = -1; g.p.pos = far.c.map(v => v + .5); g.level.collide(g.p.pos, .4); Frame.turn(g.p.f, 'F', 'A', 1); g.update(1 / 60, {}); g.goHome(); g.update(1 / 60, {});
+  g.path.last = -1; g.p.pos = far.c.map(v => v + .5); g.level.collide(g.p.pos, .4); Frame.turn(g.p.f, 'F', 'A', 1); g.update(1 / 60, {});
+  { const at = g.p.pos.slice(), run = (n, inp = {}) => { for (let i = 0; i < n; i++) g.update(1 / 60, inp); }, away = () => V.dist(g.p.pos, home) > 3; // 读条：不到 2 秒不走；移动、开火、受伤、再按都打断
+    for (const stop of [() => run(1, { move: [0, 0, 1, 0] }), () => run(1, { fire: true }), () => { g.god = false; g.hurt(1, g.p.pos); g.god = true; }, () => g.callHome()]) { g.callHome(); run(60); assert(g.homeT > .9 && away()); stop(); assert(!g.homeT, '没打断'); run(150); assert(away(), '打断后还是传送了'); g.p.pos = at.slice(); g.p.vel = [0, 0, 0, 0]; }
+    g.callHome(); run(115); assert(away(), '读条不到 2 秒就传送了'); run(8); }
   assert(V.dist(g.p.pos, home) < .1 && V.dist(g.p.f.F, [0, 0, 1, 0]) < 1e-6); for (const [a, b] of g.path.edges) assert(V.dist(g.path.pts[a], g.path.pts[b]) < 2.6, '传送画出了直线');
   console.log('✓ 返回初始房间');
 }
 { // 锁定：无论目标在 4D 哪个方向，都能转到机头正前方
   for (let k = 0; k < 40; k++) { const g = new Game(5); g.god = true; g.p.weapons = []; g.enemies = []; g.pickups = []; g.addEnemy('turret', V.mad(g.p.pos, V.rand(), 2.9), g.level.start); const e = g.enemies[0]; e.los = true; g.update(1 / 60, { lock: true }); assert(g.hard === e);
-    for (let i = 0; i < 120; i++) { g.update(1 / 60, {}); } const l = g.local(e.pos); assert(Math.abs(l[3]) < .15 && Math.atan2(Math.hypot(l[0], l[1]), l[2]) < .36, '锁定未对齐切片 ' + l); e.hp = 0; g.update(1 / 60, {}); assert(!g.hard); }
+    const off = () => { const l = g.local(e.pos); return Math.max(Math.abs(Math.atan2(l[3], Math.hypot(l[0], l[1], l[2]))), Math.atan2(Math.hypot(l[0], l[1]), l[2]) - .3); }, o0 = off(); for (let i = 0; i < 15; i++) g.update(1 / 60, {}); assert(o0 < .5 || off() > o0 - .4, '对齐太快'); for (let i = 0; i < 285; i++) { g.update(1 / 60, {}); } const l = g.local(e.pos); assert(Math.abs(l[3]) < .15 && Math.atan2(Math.hypot(l[0], l[1]), l[2]) < .36, '锁定未对齐切片 ' + l); e.hp = 0; g.update(1 / 60, {}); assert(!g.hard); }
   for (const [type, weapon] of [['weapon', 'nova'], ['hull'], ['mission', 'kill']]) for (let k = 0; k < 20; k++) { // 掉落物：锁定 → 只按前进就能捡到 → 自动解除
     const g = new Game(5); g.god = true; g.enemies = []; g.p.hull = 50; g.pickups = [g.mkPickup(type, V.mad(g.p.pos, V.rand(), 2.9), weapon)]; const it = g.pickups[0];
-    g.p.magnet = .1; g.update(1 / 60, { lock: true }); assert(g.hard === it); for (let i = 0; i < 180 && !it.taken; i++) g.update(1 / 60, { move: [0, 0, i > 60 ? 1 : 0, 0] });
+    g.p.magnet = .1; g.update(1 / 60, { lock: true }); assert(g.hard === it); for (let i = 0; i < 420 && !it.taken; i++) g.update(1 / 60, { move: [0, 0, i > 200 ? 1 : 0, 0] });
     assert(it.taken, '没捡到 ' + type); g.update(1 / 60, {}); assert(!g.hard); }
   { // 准星指着掉落物时优先掉落物；否则优先敌人；满血时不锁修复道具
     const g = new Game(5), at = o => V.add(g.p.pos, o); g.god = true; g.enemies = []; g.addEnemy('turret', at([2, 0, 2, 0]), g.level.start); g.enemies[0].los = true;
@@ -299,6 +339,7 @@ function bot(seed, levels, god, easy) {
   const log = []; let way = null, still = 0, xf = null, xr = null, xl = 0, unlock = [];
   while (g.depth <= levels && t < 60 * 200 * levels && still < 60 * 40) {
     const p = g.p, inp = { move: [0, 0, 0, 0] };
+    if (p.out) { if (!(g.homeT > 0)) g.callHome(); g.update(1 / 60, inp); g.events.length = 0; t++; continue; } // 飞进了阳台外的黑暗：按 B 回城
     const foe = g.enemies.filter(e => e.alert && e.los && !(e.type === 'core' && !g.coreOpen())).sort((a, b) => V.dist(a.pos, p.pos) - V.dist(b.pos, p.pos))[0];
     way = g.guide;
     if (!g.guideOpen) { // 导航未开启：自己探索，前往最近的、与已访问房间相连的未知房间

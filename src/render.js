@@ -13,7 +13,7 @@ out vec2 uv; void main(){ vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); uv=p; g
 const FS_WORLD = `#version 300 es
 precision highp float; precision highp int; precision highp sampler3D;
 in vec2 uv; layout(location=0) out vec4 o;
-uniform sampler3D uVol;
+uniform sampler3D uVol; uniform int uVoid,uVi; uniform vec4 uLo,uHi,uFront; /* 虚空：只画阳台那栋楼；uLo/uHi 比房间大一圈，露天那一侧只取房间本身 */ uniform highp sampler2D uFu; /* 家具：每行一种体素类型，每个盒子两格（下角 + 材质、上角） */
 uniform vec4 uP,uR,uU,uF; uniform vec2 uTan; uniform vec3 uCa,uCb,uFog; uniform float uTime,uPx;
 uniform vec4 uA,uRc[60],uRh[60]; uniform int uBn; uniform vec4 uGP[4],uGK[4]; uniform int uGn; uniform vec3 uNc[24],uNk; uniform vec4 uSt[15]; uniform int uRn; uniform float uSide; uniform vec4 uHo; uniform vec4 uLP[10]; uniform vec4 uLC[10]; uniform int uLn;
 const int N=${N}; const float NR=${NEAR}, FR=${FAR}.;
@@ -21,34 +21,51 @@ vec4 cell(ivec4 c){ return texelFetch(uVol, ivec3(c.x, c.y+N*(c.w&7), c.z+N*(c.w
 float hash(vec4 p){ p=fract(p*vec4(.1031,.1030,.0973,.1099)); p+=dot(p,p.wzxy+33.33); return fract((p.x+p.y)*(p.z+p.w)); }
 float vn(vec3 p){ vec3 i=floor(p), f=p-i; f=f*f*(3.-2.*f); float s=0.; for(int k=0;k<8;k++){ vec3 b=vec3(k&1,(k>>1)&1,k>>2), w=mix(1.-f,f,b); s+=hash(vec4(i+b,3.7))*w.x*w.y*w.z; } return s; }
 float fog3(vec3 p){ return vn(p)*.65+vn(p*2.3+7.1)*.35; } // 云雾噪声，约 0..1
+/* 在一格家具里找最近的盒子；返回材质编号，0 = 从缝隙穿过 */
+int furn(int ty,vec3 o,vec3 d,float t0,float t1,inout float t,inout int ax,inout bool inn){
+  vec3 iv=1./(d+vec3(equal(d,vec3(0)))*1e-7); float best=t1; int m=0;
+  for(int b=0;b<${FURN_MAX};b++){ vec4 lo=texelFetch(uFu,ivec2(b*2,ty),0); if(lo.w<.5) break; vec3 hi=texelFetch(uFu,ivec2(b*2+1,ty),0).xyz, a=(lo.xyz-o)*iv, e=(hi-o)*iv, mn=min(a,e), mx=max(a,e);
+    float n=max(mn.x,max(mn.y,mn.z)), f=min(mx.x,min(mx.y,mx.z)), s=max(n,t0); if(f>s&&s<best){ best=s; m=int(lo.w+.5); t=s; inn=n>t0+1e-5; if(inn) ax=mn.x>=n?0:mn.y>=n?1:2; } }
+  return m; }
+bool outbox(ivec4 k){ vec4 v=vec4(k); if(any(lessThan(v,uLo-.5))||any(greaterThan(v,uHi-.5))) return true;
+  return dot(v-(uLo+uHi)*.5+.5,uFront)>.5&&(any(lessThan(v,uLo+.5))||any(greaterThan(v,uHi-1.5))); }
 void main(){
   vec2 s=(uv*2.-1.)*uTan; vec3 hd=vec3(s,1.); float htc=0., hrr=9.; /* 黑洞：先把视线朝它弯折，再去打墙，形成引力透镜 */
   if(uHo.w>0.){ htc=dot(uHo.xyz,hd)/dot(hd,hd); vec3 cp=hd*htc-uHo.xyz; hrr=length(cp); if(htc>0.&&hrr>uHo.w) s-=cp.xy/hrr*min(uHo.w*uHo.w*3.2/hrr/(htc+1.),.8*hrr/max(htc,.3))*(1.-smoothstep(uHo.w*3.,uHo.w*8.,hrr)); /* 不弯过球心，球内不弯：免得近处的墙被折进黑球里 */ }
   vec4 rd=uF+uR*s.x+uU*s.y, st=mix(vec4(-1),vec4(1),greaterThanEqual(rd,vec4(0)));
-  vec4 inv=1./max(abs(rd),vec4(1e-6)); ivec4 c=ivec4(floor(uP)), ist=ivec4(st);
-  vec4 fr=uP-floor(uP), side=mix(fr,1.-fr,step(0.,st))*inv; 
-  float t=0.; int ax=0; int ty=0;
-  for(int i=0;i<230;i++){
+  float tb=0.; vec4 ro=uP; bool miss=false;
+  if(uVoid>0){ vec4 iw=1./(rd+vec4(equal(rd,vec4(0)))*1e-7), a=(uLo-uP)*iw, b=(uHi-uP)*iw, mn=min(a,b), mx=max(a,b); float tn=max(max(mn.x,mn.y),max(mn.z,mn.w)), tf=min(min(mx.x,mx.y),min(mx.z,mx.w)); if(tf<max(tn,0.)) miss=true; else if(tn>0.){ tb=tn-.01; ro=uP+rd*tb; } }
+  if(miss){ o=vec4(0,0,0,1); gl_FragDepth=1.; return; }
+  vec4 inv=1./max(abs(rd),vec4(1e-6)); ivec4 c=ivec4(floor(ro)), ist=ivec4(st);
+  vec4 fr=ro-floor(ro), side=mix(fr,1.-fr,step(0.,st))*inv; 
+  float t=0.; int ax=0; int ty=uVoid>0&&outbox(c)?0:int(cell(c).a*255.+.5), fm=0; bool inn=false;
+  if(ty>=16) fm=furn(ty,ro.xyz-vec3(c.xyz),rd.xyz,0.,min(min(side.x,side.y),min(side.z,side.w)),t,ax,inn);
+  if(fm==0) for(int i=0;i<230;i++){
     ax=0; float m=side.x;
     if(side.y<m){m=side.y;ax=1;} if(side.z<m){m=side.z;ax=2;} if(side.w<m){m=side.w;ax=3;}
     t=m; side[ax]+=inv[ax]; c[ax]+=ist[ax];
-    ty=int(cell(c).a*255.+.5); if(ty>0) break;
+    if(uVoid>0&&outbox(c)){ ty=0; continue; }
+    ty=int(cell(c).a*255.+.5); if(ty>=16){ int a2=ax; fm=furn(ty,ro.xyz-vec3(c.xyz),rd.xyz,m,min(min(side.x,side.y),min(side.z,side.w)),t,a2,inn); if(fm>0){ ax=a2; break; } } else if(ty>0) break;
   }
-  vec4 p=uP+rd*t; ivec4 fc=c; fc[ax]-=ist[ax];
+  if(uVoid>0&&ty==0&&fm==0){ o=vec4(0,0,0,1); gl_FragDepth=1.; return; }
+  t+=tb; vec4 p=uP+rd*t; ivec4 fc=c; if(!inn) fc[ax]-=ist[ax]; bool fur=fm>0;
   vec4 n=vec4(0); n[ax]=-st[ax];
   float dist=t*length(rd), aa=dist*uPx*1.2+.002;
   // 面前一层的 8 点平滑光照（自带 AO）
   ivec3 oa = ax==0?ivec3(1,2,3):ax==1?ivec3(0,2,3):ax==2?ivec3(0,1,3):ivec3(0,1,2);
   vec3 q=vec3(p[oa.x],p[oa.y],p[oa.z]), g=q-.5, gf=floor(g), gg=g-gf; vec3 L=vec3(0);
   for(int i=0;i<8;i++){ ivec3 b=ivec3(i&1,(i>>1)&1,i>>2); ivec4 k=fc; k[oa.x]=int(gf.x)+b.x; k[oa.y]=int(gf.y)+b.y; k[oa.z]=int(gf.z)+b.z;
-    vec3 w=mix(1.-gg,gg,vec3(b)); vec4 v=cell(k); L+=v.rgb*v.rgb*2.*w.x*w.y*w.z*(v.a<.002?1.:0.); }
+    vec3 w=mix(1.-gg,gg,vec3(b)); if(uVoid>0&&outbox(k)){ L+=vec3(.13,.11,.17)*w.x*w.y*w.z; continue; } vec4 v=cell(k); L+=v.rgb*v.rgb*2.*w.x*w.y*w.z*(v.a<.002||v.a>.06?1.:0.); }
   // 材质：每个体素面是一个 3D 立方体，我们看到的是它的切面
   vec3 f=fract(q), e3=min(f,1.-f); float e=min(e3.x,min(e3.y,e3.z));
   float h=hash(vec4(c)+.5), h2=hash(vec4(c)*1.7+3.1);
   int ri=-1; for(int i=0;i<uBn;i++) if(all(lessThanEqual(abs(vec4(fc)-uRc[i]),uRh[i]))){ ri=i; break; }
+  if(uVoid>0) ri=uVi;
   bool room=ri>=0&&ri<uRn; vec3 nc=room?uNc[ri]:uNk, n2=room?uNk:uNc[0]; // 所在房间的霓虹主色与点缀色
   bool side4 = ax==3;
-  int sty=ri<0?0:int(uSt[ri>>2][ri&3]+.5); bool prop=ty==6, seam=sty!=2&&sty!=4; if(ty==4) seam=true;
+  int sty=ri<0?0:int(uSt[ri>>2][ri&3]+.5), rot=sty>>4; sty&=15; bool conc=sty==5||sty==8||sty==9, prop=ty==6, seam=sty!=2&&sty!=4&&sty!=7&&sty<10&&!fur;
+  vec3 lc=ri<0?vec3(0):p.xyz-uRc[ri].xyz-.5; lc=rot==0?lc:rot==1?vec3(lc.z,lc.y,-lc.x):rot==2?vec3(-lc.x,lc.y,-lc.z):vec3(-lc.z,lc.y,lc.x); /* 主题房间内的坐标：z 为长边 */
+  int face=ax!=1?0:n.y>0.?1:2; /* 0 墙 1 地面 2 天花板 */ if(ty==4) seam=true;
   /* 2D 贴图坐标：取面上最贴近当前切片的两条轴，竖直方向优先作 v */
   int i1=0,i2=1; { vec3 k3=vec3(abs(uA[oa.x]),abs(uA[oa.y]),abs(uA[oa.z])); int dr=k3.x>k3.y&&k3.x>k3.z?0:k3.y>k3.z?1:2; i1=dr==0?1:0; i2=dr==2?1:2; if(oa[i1]==1){ int sw=i1; i1=i2; i2=sw; } }
   vec2 tq=vec2(q[i1],q[i2]), tf=vec2(f[i1],f[i2]); float t3=hash(vec4(c)*.7+9.);
@@ -74,10 +91,32 @@ void main(){
     vec2 hq=tq*2.6, hs=vec2(1.,1.7320508), ha=mod(hq,hs)-hs*.5, hb=mod(hq-hs*.5,hs)-hs*.5, hv=dot(ha,ha)<dot(hb,hb)?ha:hb, hi2=hq-hv; vec2 av=abs(hv); float ed=.5-max(av.x,dot(av,vec2(.5,.8660254)));
     float hh=hash(vec4(floor(hi2*2.+.5),float(fc[ax]),float(ax)+.5)), gp=1.-smoothstep(.025,.04+aa*2.6,ed); al=mix(vec3(gry)*1.35,uCa*1.3,.4)*(.72+.42*hh)*(.93+.1*nz); al*=1.-.75*gp*fade; hgt+=.05*smoothstep(.02,.1,ed); gls=.9;
     if(hh>.93) em+=nc*(1.-gp)*(.25+.2*sin(uTime*1.7+hh*200.))*fade; else em+=nc*gp*.1*fade; }
-  else if(sty==5){ /* 混凝土：模板缝、拉杆孔、水渍与剥落 */
+  else if(conc){ /* 混凝土：模板缝、拉杆孔、水渍与剥落 */
     float pit=smoothstep(.74,.8,vn(q*19.+3.))*det*smoothstep(.4,.7,nz), run=smoothstep(.45,.9,vn(vec3(tq.x*3.3,tq.y*.35,float(fc[ax]))))*.45; al=vec3(gry)*vec3(1.08,1.04,.98)*(.78+.32*nz+.22*nf)*(1.-run*.6); al*=1.-.35*pit; hgt+=nf*.022+nz*.05-.05*pit; gls=.08;
     vec2 hp=abs(fract(tq*.5)-.5)-.36; float ho=1.-smoothstep(.012,.017+aa*.5,length(hp)); al*=1.-.7*ho*fade; hgt-=.05*ho;
-    if(t3>.93){ float zz=abs(fract((tq.x+tq.y)*2.)-.5); al=mix(al,nc*.55,(1.-smoothstep(.24,.24+aa*2.,zz))*step(.3,tf.y)*step(tf.y,.7)*(1.-wear)*.8*fade); } }
+    if(sty==5&&t3>.93){ float zz=abs(fract((tq.x+tq.y)*2.)-.5); al=mix(al,nc*.55,(1.-smoothstep(.24,.24+aa*2.,zz))*step(.3,tf.y)*step(tf.y,.7)*(1.-wear)*.8*fade); }
+    if(sty==8){ /* 地下车库：车位线、行车箭头、墙柱上的色带与 P 字 */
+      if(face==1){ float ln=0., az=abs(abs(lc.x)-4.75); if(az<2.35) ln=1.-smoothstep(.05,.05+aa,abs(fract((lc.z+9.5)/3.+.5)-.5)*3.); ln=max(ln,(1.-smoothstep(.05,.05+aa,abs(abs(lc.x)-7.1)))*step(abs(lc.z),9.));
+        vec2 ar=vec2(abs(lc.x-(lc.x>0.?1.15:-1.15)),(fract((lc.x>0.?lc.z:-lc.z)/6.)-.5)*6.); float sh=step(ar.x,.1)*step(abs(ar.y+.35),.75), hd2=step(ar.x,.42*(1.1-ar.y))*step(.35,ar.y)*step(ar.y,1.1); float dsh=step(abs(lc.x),.05)*step(.5,fract(lc.z*.5));
+        float mk=max(max(ln,dsh),max(sh,hd2))*(1.-.75*wear); al=mix(al*.62,vec3(.8,.78,.68),mk); al=mix(al,vec3(.05,.045,.05),.55*smoothstep(.62,.74,vn(q*.9+17.))); gls=mix(.35,.1,mk); }
+      else if(face==0){ float y=lc.y+2.5; if(y<1.){ float z=step(.5,fract((tq.x+tq.y)*1.2)); al=mix(vec3(.07),vec3(.75,.58,.04),z)*(1.-.5*wear); } else if(y<1.25) em+=nc*.5*fade;
+        vec2 g=vec2(ax==0?lc.z:lc.x,y-2.6); if(abs(lc.z)>9.){ g.x*=lc.z>0.?1.:-1.; float P=max(step(abs(g.x+.42),.13)*step(abs(g.y),.95),(1.-smoothstep(.12,.12+aa,abs(length(max(abs(g-vec2(-.05,.42))-vec2(.12,.05),0.))-.42)))*step(-.5,g.x)); float bd=max(abs(g.x),abs(g.y))-1.35; al=mix(al,vec3(.05,.03,.09),step(bd,0.)); em+=(uNc[0]*P*.9+uNk*(1.-smoothstep(.03,.03+aa,abs(bd+.12)))*.7)*step(bd,0.); } } }
+    else if(sty==9){ /* 楼梯间：下深上浅的双色墙漆，每层一条反光腰线 */
+      if(face==0){ float y=mod(lc.y+9.5,5.); vec3 dk=mix(vec3(.12,.27,.2),uCb,.3), lt=vec3(.52,.5,.47); al=mix(al,(y<1.6?dk:lt)*(.75+.35*nz),.8*(1.-.6*wear)); em+=nc*(1.-smoothstep(.04,.04+aa,abs(y-1.66)))*.7*fade; gls=.3; } } }
+  else if(sty==7){ /* 会议室：地毯、木格栅墙裙、吸音天花板 */
+    if(face==1){ float w1=vn(q*vec3(40.)), pat=step(.5,fract((floor(lc.x*1.)+floor(lc.z*1.))*.5)); al=mix(vec3(.24,.15,.34),vec3(.36,.24,.46),pat)*(.6+.8*mix(.5,w1,det)); gls=.02; hgt+=.01*w1*det; }
+    else if(face==2){ vec2 d2=fract(tq*8.)-.5; float ho=1.-smoothstep(.16,.2+aa*8.,length(d2)); al=vec3(.5,.48,.46)*(.85+.1*h)*(1.-.6*ho*det)*(1.-.6*groove*fade); gls=.05; }
+    else { float y=lc.y+2.5, sl=fract(tq.x*5.), gp=smoothstep(.0,.08,sl)*(1.-smoothstep(.82,.9,sl)); vec3 wd=mix(vec3(.3,.17,.09),vec3(.46,.29,.15),vn(vec3(tq.x*14.,tq.y*1.3,floor(tq.x*5.)))); if(y<1.6||y>4.5){ al=wd*mix(.25,1.,mix(.8,gp,det)); hgt+=.04*gp*det; gls=.35; } else { al=vec3(.44,.4,.47)*(.85+.2*nz); gls=.06; } em+=n2*(1.-smoothstep(.03,.03+aa,abs(y-1.62)))*.8*fade; } }
+  else if(sty==10){ /* 阳台：室内抹灰，室外砖墙，木地板 */
+    if(face==1){ float pk=floor(tq.x*4.), gp=1.-smoothstep(.02,.04+aa*4.,min(fract(tq.x*4.),1.-fract(tq.x*4.))); al=mix(vec3(.26,.16,.09),vec3(.42,.27,.15),vn(vec3(pk*7.,tq.y*2.,tq.x*30.)))*(1.-.7*gp*fade); gls=.3; hgt-=.02*gp; }
+    else if(lc.z>.45){ vec2 b=vec2(tq.x*2.,tq.y*5.); b.x+=.5*mod(floor(b.y),2.); vec2 bf=fract(b); float mo=max(1.-smoothstep(.04,.06+aa*2.,min(bf.x,1.-bf.x)),1.-smoothstep(.08,.12+aa*5.,min(bf.y,1.-bf.y))); al=mix(vec3(.3,.22,.34)*(.65+.6*hash(vec4(floor(b),float(fc[ax]),1.3)))*(.8+.4*nf),vec3(.2),mo*fade); hgt-=.03*mo; gls=.08; }
+    else { al=vec3(.46,.42,.5)*(.82+.25*nz+.06*nf); gls=.06; float y=lc.y+2.5; em+=nc*(1.-smoothstep(.03,.03+aa,abs(y-.12)))*.6*fade; } }
+  else if(sty==11){ /* 图书馆：人字拼地板、深色木护墙 */
+    if(face==1){ vec2 b=tq*vec2(3.,1.); b.y+=mod(floor(b.x),3.)/3.; vec2 bf=fract(b); float mo=1.-smoothstep(.02,.04+aa*3.,min(min(bf.x,1.-bf.x),min(bf.y,1.-bf.y)*3.)); al=mix(vec3(.24,.13,.07),vec3(.42,.25,.12),hash(vec4(floor(b),2.,4.)))*(.75+.4*vn(vec3(tq.x*26.,tq.y*2.,3.)))*(1.-.6*mo*fade); gls=.5; }
+    else { float pn=max(abs(tf.x-.5),abs(tf.y-.5)), fr=smoothstep(.33,.34+aa,pn)*(1.-smoothstep(.37,.38+aa,pn)); al=mix(vec3(.2,.11,.06),vec3(.34,.2,.1),vn(vec3(tq.x*18.,tq.y*1.6,h*9.)))*(1.-.5*fr*fade)*(1.-.6*groove*fade); hgt-=.03*fr; gls=.4; } }
+  else if(sty==12){ /* 温室：石板地、铁框玻璃墙，角落长满青苔 */
+    float ms=smoothstep(.45,.72,vn(q*1.4+6.)*.75+nf*.3); if(face==1){ al=vec3(.36,.36,.33)*(.6+.5*h)*(.8+.4*nf)*(1.-.7*groove*fade); al=mix(al,vec3(.08,.25,.06)*(.6+.8*nf),ms); hgt-=.04*groove; gls=.12; }
+    else { float fr=1.-smoothstep(.06,.06+aa,e), md=1.-smoothstep(.02,.02+aa,min(abs(tf.x-.5),abs(tf.y-.5))); al=mix(vec3(.05,.12,.09)*(.8+.4*nz),vec3(.16,.2,.17),max(fr,md)); al=mix(al,vec3(.07,.23,.05)*(.6+.8*nf),ms*.8); em+=nc*(.05*(1.-fr)*smoothstep(.4,.9,fract(tf.x+tf.y+h)))*fade; gls=mix(1.,.2,ms); } }
   else if(sty==6){ /* 反应堆：黑色抛光装甲，能量沿刻线从反应堆向外涌 */
     float c1=hash(vec4(floor(tq.x),float(fc[ax]),float(ax),5.1)), c2=hash(vec4(floor(tq.y),float(fc[ax]),float(ax),8.3)); /* 少数几列 / 几行有贯通整面墙的能量线 */
     float d1=c1<.24?abs(tf.x-.5):9., d2=c2<.18?abs(tf.y-.5):9., tl=1.-smoothstep(.028,.028+aa,min(d1,d2)), tr2=(1.-smoothstep(.075,.08+aa,min(d1,d2)));
@@ -93,25 +132,51 @@ void main(){
     float bx=min(min(tf.x,1.-tf.x),min(tf.y,1.-tf.y));
     if(sty==1){ vec2 lq=tq*vec2(8.,10.), lf=fract(lq)-.5, li=floor(lq); float lh=hash(vec4(li,float(fc[ax]),3.7)), on=step(.45,fract(lh*37.+floor(uTime*(1.+5.*fract(lh*13.)))*.37)); float dt=(1.-smoothstep(.16,.24+aa*8.,length(lf*vec2(1.,1.3))))*step(.1,bx)*step(.55,lh); al=vec3(.055,.05,.07)*(1.+.6*step(.5,fract(tq.y*5.))); hgt=.03*step(.12,fract(tq.y*5.)); em+=mix(lh>.8?uNc[0]:nc,vec3(.2,1.,.35),step(.9,lh))*dt*(.25+1.1*on)*mix(.25,1.,fade); gls=.8; }
     else if(sty==2){ float fc2=vn(floor(q*5.+nz*3.)+.5), gl2=pow(max(0.,1.-abs(fract(fc2*7.+dot(q,vec3(.7,1.3,.9)))-.5)*2.),2.); al=nc*.35+.12; em+=nc*(.22+.65*gl2+.15*sin(uTime+q.x*2.)); hgt=fc2*.12; gls=1.; }
-    else if(sty==3){ float rb=abs(fract(tq.x+tq.y)-.5); al=mix(vec3(.5,.42,.18),uCa,.35)*(.6+.4*nf)*(1.-.45*wear); float fl=smoothstep(.36,.38+aa,abs(tf.x-.5)); hgt=.16*sin(tf.y*3.1416)+.03*fl; al*=(1.+.3*fl)*(.55+.6*sin(tf.y*3.1416)); al*=1.-.6*(1.-smoothstep(.01,.01+aa,abs(abs(tf.x-.5)-.36))); if(t3<.16) em+=nc*(1.-smoothstep(.05,.05+aa,rb))*.6*fade; gls=.85; }
+    else if(sty==3||sty==8){ float rb=abs(fract(tq.x+tq.y)-.5); al=mix(vec3(.5,.42,.18),uCa,.35)*(.6+.4*nf)*(1.-.45*wear); float fl=smoothstep(.36,.38+aa,abs(tf.x-.5)); hgt=.16*sin(tf.y*3.1416)+.03*fl; al*=(1.+.3*fl)*(.55+.6*sin(tf.y*3.1416)); al*=1.-.6*(1.-smoothstep(.01,.01+aa,abs(abs(tf.x-.5)-.36))); if(t3<.16) em+=nc*(1.-smoothstep(.05,.05+aa,rb))*.6*fade; gls=.85; }
     else if(sty==4){ al=nc*.2+.1; em+=nc*(.08+.8*(1.-smoothstep(.04,.07+aa,bx)))*(.8+.2*sin(uTime*2.+dot(q,vec3(1.)))); gls=1.; }
     else if(sty==5){ float dg=min(abs(tf.x-tf.y),abs(tf.x+tf.y-1.)), fr2=1.-smoothstep(.09,.09+aa,min(bx,dg)); al=mix(vec3(.17,.16,.13),vec3(.62,.48,.08)*(1.-.5*wear),fr2)*(.75+.35*nf); hgt=.05*fr2; gls=.3; }
+    else if(sty==11){ /* 书架：每层一排厚薄高矮不同的书 */ float sh=tq.y*2.5, sf=fract(sh), rw=floor(sh), u=tq.x*8.+hash(vec4(rw,float(fc[ax]),float(ax),2.))*3., bk=floor(u), bh=hash(vec4(bk,rw,float(fc[ax]),7.)), bt=.6+.3*hash(vec4(bk,rw,5.,float(ax))); vec3 wd=vec3(.27,.15,.08)*(.7+.5*vn(vec3(tq.x*3.,tq.y*20.,1.)));
+      if(ax==1){ al=wd; } else { float in1=step(.1,sf)*step(sf,.1+bt*.88)*step(.04,bx), gp=smoothstep(.0,.1+aa*8.,min(fract(u),1.-fract(u))); vec3 bc=bh<.3?vec3(.3,.12,.42):bh<.55?vec3(.1,.33,.18):bh<.75?vec3(.5,.38,.1):bh<.9?vec3(.38,.34,.3):vec3(.1,.09,.11); float bd=step(.72,sf/bt)*step(sf/bt,.8); al=sf<.1||tf.x<.04||tf.x>.96?wd:in1>.5?bc*(.5+.6*gp)*(1.+.5*bd):vec3(.03,.02,.02); if(bh>.94) em+=nc*in1*gp*.6*fade; hgt=in1*.05*gp; } gls=.25; }
+    else if(sty==12){ /* 树冠 */ float lf=vn(q*7.+3.), l2=vn(q*17.); al=mix(vec3(.03,.12,.03),vec3(.16,.42,.08),lf*.7+l2*.5*det)*(.6+.6*l2); hgt=lf*.16+l2*.05*det; em+=nc*pow(lf,5.)*.35*fade; gls=.2; }
     else if(sty==6){ float rr=length(p-uRc[ri]-.5), fl=exp(-fract(rr*.3-uTime*.9)*4.), rib=smoothstep(.05,.05+aa,abs(tf.y-.5)), lv=abs(fract(tq.y*6.)-.5); vec3 ac=uNc[0].z<.2&&uNc[0].x>.5?uNk:uNc[0]; al=mix(vec3(gry)*.55,uCb,.4)*(.7+.35*nf)*(.65+.35*smoothstep(.1,.2,lv)); al*=1.-.6*(1.-smoothstep(.03,.03+aa,bx)); em+=ac*(1.-rib)*(.12+1.1*fl)*mix(.4,1.,fade); hgt=.03*smoothstep(.1,.2,lv); gls=1.; }
     else { vec2 gq=abs(fract(tq*6.)-.5); float gr=1.-smoothstep(.3,.36+aa*6.,max(gq.x,gq.y)); al=mix(vec3(gry)*.95,vec3(.02),gr*mix(.4,1.,det)); em+=nc*(1.-smoothstep(.03,.03+aa,bx))*.7*fade; hgt=-.04*gr; gls=.6; }
   }
+  if(fur){ /* 家具：不沿用墙面的纹理 */
+    em=vec3(0); hgt=0.; float wd=vn(vec3(tq.x*3.+h,tq.y*22.,2.));
+    if(fm==1){ al=mix(vec3(.34,.2,.46),uCb,.2)*(.75+.5*nf); gls=.5; em+=n2*(1.-smoothstep(.03,.03+aa,abs(fract(p.y)-.95)))*.8*fade; }
+    else if(fm==2){ al=mix(vec3(.25,.14,.07),vec3(.45,.28,.14),wd)*(.85+.2*nf); gls=.8; if(ax!=1) em+=n2*.45*fade; }
+    else if(fm==3){ al=vec3(.42,.4,.46)*(.7+.4*nf); gls=1.; }
+    else if(fm==4){ /* 黑板：粉笔画的超立方体与几行板书 */ vec2 g=vec2(-lc.x,lc.y); float sm=vn(q*1.7), bd=max(abs(g.x)-3.36,abs(g.y)-1.36); al=vec3(.03,.075,.055)*(.8+.9*sm*sm)+.02*nf; gls=.12;
+      vec2 a=abs(g-vec2(-2.05,.0)); float mxa=max(a.x,a.y), d=min(abs(mxa-1.02),abs(mxa-.46)); if(mxa>.46&&mxa<1.02) d=min(d,abs(a.x-a.y)*.707); float ck=1.-smoothstep(.014,.026+aa,d);
+      float rw=floor((g.y+1.12)/.4), ry=fract((g.y+1.12)/.4)-.45, rl=.8+2.2*hash(vec4(rw,3.,7.,1.)); float gx=g.x+.62, wv=.26*(vn(vec3(gx*9.,rw*5.,1.))-.5)+.2*sin(gx*31.+rw*2.)*vn(vec3(gx*4.,rw,8.)), gap=step(.28,vn(vec3(gx*3.3,rw*9.,4.))); if(g.y>-1.12&&g.y<.88&&gx>0.&&gx<rl) ck=max(ck,(1.-smoothstep(.035,.07+aa*2.5,abs(ry-wv)))*gap*.9); if(abs(g.y-1.07)<.02+aa&&gx>0.&&gx<2.) ck=1.;
+      ck*=.55+.6*nf; vec3 cc=g.x<-.8?vec3(.95,.93,.82):rw<1.?vec3(1.,.86,.3):rw>3.?vec3(.5,1.,.65):vec3(.92); al=mix(al,cc,ck*.8); em+=cc*ck*.28; if(bd>0.||ax==1){ al=vec3(.36,.22,.11)*(.7+.5*wd); em=vec3(0); gls=.5; } }
+    else if(fm==5){ /* 车漆：每辆车一种颜色 */ float k=hash(vec4(floor((lc.z+9.5)/3.),step(0.,lc.x),step(uRc[ri].w,float(c.w)),float(ri)+.5)); vec3 pc=k<.24?vec3(.36,.1,.55):k<.46?vec3(.07,.42,.2):k<.68?vec3(.75,.52,.04):k<.86?vec3(.62,.6,.64):vec3(.05,.045,.06); al=pc*(.8+.25*nz); gls=1.; float y=fract(p.y); if(ax!=1) em+=nc*(1.-smoothstep(.012,.012+aa,abs(y-.47)))*.6*fade; }
+    else if(fm==6){ al=vec3(.03,.035,.05); gls=1.; em+=nc*.05*smoothstep(.5,.0,abs(fract((tq.x+tq.y)*.7)-.5)); }
+    else if(fm==7){ al=vec3(.6); em+=vec3(1.,.86,.5)*1.1; }
+    else if(fm==8){ al=vec3(.045)*(.7+.6*nf); gls=.15; }
+    else if(fm==9){ float l2=vn(q*11.), l3=vn(q*27.); al=mix(vec3(.04,.15,.04),vec3(.22,.5,.1),l2*.8+.3*l3*det)*(.7+.5*l3); hgt=l2*.09; em+=nc*.05*l2*fade; gls=.25; }
+    else if(fm==10){ vec3 fl2=h>.5?vec3(.75,.2,1.):vec3(1.,.8,.1); al=fl2*.6; em+=fl2*.55; }
+    else if(fm==11){ al=ax==1?vec3(.1,.07,.04)*(.6+.9*nf):vec3(.4,.38,.36)*(.75+.35*nz); em+=ax==1?vec3(0):n2*(1.-smoothstep(.02,.02+aa,abs(fract(p.y)-.28)))*.6*fade; gls=.15; }
+    else if(fm==12){ al=vec3(.3,.28,.34); em+=n2*.55*mix(.4,1.,fade); gls=1.; }
+    else if(fm==13){ al=vec3(gry)*vec3(1.05,1.,.95)*(.65+.4*nz+.25*nf); gls=.12; hgt=nf*.02; if(ax!=1){ al*=.8; float y=fract(p.y*4.); em+=nc*step(.8,y)*.5*fade; } }
+    else if(fm==14){ al=vec3(.03); float ln=step(.35,fract(p.y*22.)); vec2 g=vec2(tq.x*14.,p.y*22.); em+=mix(uNk,vec3(.3,1.,.5),.6)*(.12+.6*ln*step(.4,hash(vec4(floor(g),h,1.))))*mix(.5,1.,fade); gls=.9; }
+    else if(fm==16){ al=vec3(.24,.15,.09)*(.5+.9*vn(vec3(tq.x*16.,p.y*3.,2.)))*(.8+.4*nf); hgt=.05*vn(vec3(tq.x*16.,p.y*3.,2.)); gls=.08; }
+    else { al=vec3(.78,.76,.7)*(.9+.1*nf); if(ax==1&&h<2.) al*=1.-.5*step(.6,fract(tq.y*22.))*step(.3,fract(tq.x*2.))*det; gls=.05; }
+  }
   if(ty==7){ /* 隐藏房间前的裂墙：细裂缝里偶尔透出一点金光 */ vec2 vq=tq*1.15+.12*vec2(nf,nz), vi=floor(vq); float f1=9., f2=9.; for(int a=-1;a<2;a++) for(int b=-1;b<2;b++){ vec2 g=vi+vec2(a,b), o2=vec2(hash(vec4(g,float(ax),2.7)),hash(vec4(g,float(ax),6.1))); float d=length(g+o2-vq); if(d<f1){ f2=f1; f1=d; } else f2=min(f2,d); }
     float ck=(1.-smoothstep(.012,.03+aa,(f2-f1)*(.75+.5*nf)))*smoothstep(.25,.5,nz+.15); al*=(1.-.85*ck)*(.9+.2*f1); hgt-=.05*ck+.03*f1; em+=vec3(1.,.76,.04)*ck*(.05+.55*pow(.5+.5*sin(uTime*1.4),6.))*fade; }
-  if(side4){ // 朝向世界 ±w 的面：黄黑斜纹警示，提示“这面墙挡住的是第四维”
+  if(side4&&!fur&&sty<7){ // 朝向世界 ±w 的面：黄黑斜纹警示，提示“这面墙挡住的是第四维”
     float z=abs(fract(((n.w<0.?q.x:-q.x)+q.y+q.z)*.5)-.5), str=1.-smoothstep(.12,.12+aa,abs(z-.25)); str*=(1.-.8*wear)*(prop?.3:sty==2?.55*smoothstep(.3,.6,nz):1.); al=mix(al*(prop?1.:.5),vec3(.75,.6,.08)*(.75+.35*nf),str*.6*fade); em+=vec3(1.,.8,.06)*str*.05*fade; }
   if(ty==3){ float r=max(abs(f.x-.5),max(abs(f.y-.5),abs(f.z-.5))); float k=1.-smoothstep(.34,.34+aa,r);
     if(sty==2){ float cx=vn(q*3.+7.); k=smoothstep(.42,.6,cx)*(.6+.5*vn(floor(q*7.+nz*2.))); } /* 晶簇 */
-    else if(sty==1) k=1.-smoothstep(.1,.1+aa,abs(tf.y-.5)); /* 灯带 */
+    else if(sty==1||sty==8) k=1.-smoothstep(.1,.1+aa,abs(tf.y-.5)); /* 灯带 */
+    else if(sty==7||sty==12) k=1.-smoothstep(.2,.2+aa,abs(lc.x-floor(lc.x+.5))); /* 会议室与温室的长灯 */
     else if(sty==4) k=1.-smoothstep(.36,.36+aa,length(tf-.5)); /* 圆灯 */
     else if(sty==5) k=(1.-smoothstep(.3,.3+aa,max(abs(tf.x-.5),abs(tf.y-.5)*2.2)))*(.75+.25*step(.1,fract(tf.x*6.))); /* 格栅灯 */
     else if(sty==3){ float rr=length(tf-.5); k=(1.-smoothstep(.3,.3+aa,rr))*(.55+.6*smoothstep(.3,.0,rr)); } /* 舱灯 */
     em+=(nc*1.15+.07)*k*1.25; al*=.6; }
   if(seam&&!prop){ al*=1.-.75*groove*fade; al*=1.+.35*bev*fade; hgt-=.04*groove; }
-  if(seam&&!prop) em+=nc*groove*fade*(sty==5?.03:ty==5?.03:ty==2?.42:.07);
+  if(seam&&!prop) em+=nc*groove*fade*(conc?.03:ty==5?.03:ty==2?.42:.07);
   if(nc.b>.8&&ty!=3&&seam&&!prop){ // 紫色墙的砖缝里流动的绿色数据脉冲：竖缝向下落，横缝横向流；亮头 + 拖尾 + 字符般的闪烁
     int gi=e3.x<=e3.y&&e3.x<=e3.z?0:e3.y<=e3.z?1:2, j1=(gi+1)%3, j2=(gi+2)%3;
     float s1=1.-uA[oa[j1]]*uA[oa[j1]]+(oa[j1]==1?.5:0.), s2=1.-uA[oa[j2]]*uA[oa[j2]]+(oa[j2]==1?.5:0.);
@@ -123,13 +188,14 @@ void main(){
       float cut=1.-.9*ln*min(1.,tail*1.6+head); al*=cut; em*=cut;
       em+=(vec3(.03,1.,.16)*(tail*1.5+head)+vec3(.45,1.,.5)*head*.6)*ln*mix(.3,1.,fade)+vec3(.04,.9,.2)*(tail*.6+head)*exp(-e*16.)*.28*fade;
     } }
-  if(room&&sty!=2){ // 房间棱线上的霓虹灯管：到相邻墙面的距离，按各轴在切片里的投影长度折算
+  if(room&&sty!=2&&sty!=10&&!fur){ // 房间棱线上的霓虹灯管：到相邻墙面的距离，按各轴在切片里的投影长度折算
     float m=9.; for(int a=0;a<4;a++) if(a!=ax){ float s=sqrt(max(0.,1.-uA[a]*uA[a])); if(s>.35) m=min(m,(uRh[ri][a]+.5-abs(p[a]-uRc[ri][a]-.5))/s); }
-    em+=nc*((1.-smoothstep(.045,.045+aa,m))*1.25+.2*exp(-m*3.))*mix(.35,1.,fade)*(sty==5?.45:1.); }
+    em+=nc*((1.-smoothstep(.045,.045+aa,m))*1.25+.2*exp(-m*3.))*mix(.35,1.,fade)*(conc?.45:sty>6?.7:1.); }
   { /* 用屏幕导数把高度变成凹凸法线；在轮廓处自动失效 */
     vec3 vp=vec3(s,1.)*t, dx=dFdx(vp), dy=dFdy(vp), n3=vec3(dot(n,uR),dot(n,uU),dot(n,uF)); float hx=dFdx(hgt), hy=dFdy(hgt); vec3 r1=cross(dy,n3), r2=cross(n3,dx); float dtm=dot(dx,r1);
     vec3 gd=(hx*r1+hy*r2)*sign(dtm)/max(abs(dtm),1e-7); float gl0=length(gd); gd*=min(1.,1.1/max(gl0,1e-4))*det*step(abs(dFdx(t))+abs(dFdy(t)),t*.06+.02); n-=uR*gd.x+uU*gd.y+uF*gd.z; n=normalize(n); }
   float nv=max(0.,dot(n,-rd)/length(rd));
+  if(fur) L=max(L,vec3(.32)); /* 家具离灯远，别黑成一团 */
   vec3 col=al*pow(L,vec3(1.35))*.72*(.85+.3*n.y+.12*n.x);
   col+=al*vec3(.95,1.,1.1)*(.2+.8*nv)*.42/(1.+dist*dist*.07); // 机头灯
   col+=(vec3(.5)+L*.6)*gls*(pow(nv,28.)*.3+pow(1.-nv,4.)*.1)/(1.+dist*dist*.03); // 高光与掠射反光
@@ -139,6 +205,7 @@ void main(){
   float off=uSide*5.; if(uSide==0.&&ri>=0){ off=dot(uRc[ri]+.5-uP,uA); if(!room) off=sign(off)*max(0.,abs(off)-max(0.,dot(uRh[ri]-1.,abs(uA)))); }
   float far4=clamp((abs(off)-.5)/4.5,0.,1.); if(far4>0.){ vec3 mono=(off>0.?vec3(1.,.1,.08)*2.1:vec3(.16,.42,1.)*1.9)*dot(col,vec3(.35,.45,.2)); col=mix(col,mono,pow(far4,.6))*(1.-.35*smoothstep(5.,11.,abs(off))); }
   float fg=exp(-dist*.038); col=mix(uFog,col,fg);
+  if(ty==8&&sty==10) col=vec3(0); /* 阳台外侧：什么也没有 */
   // 四维通路入口（简单模式）：一团半透明的体积光，沿视线积分；光波向外扩散 = ANA，向内收拢 = KATA
   for(int i=0;i<uGn;i++){
     vec3 ro=(uP-uGP[i]).xyz, iv=1./(rd.xyz+vec3(equal(rd.xyz,vec3(0)))*1e-6), a=(-1.5-ro)*iv, b=(1.5-ro)*iv, lo=min(a,b), hi=max(a,b);
@@ -225,7 +292,9 @@ class Renderer {
     this.P = { world: this.prog(VS_FULL, FS_WORLD), mesh: this.prog(VS_MESH, FS_MESH), spr: this.prog(VS_SPR, FS_SPR), line: this.prog(VS_LINE, FS_LINE), blur: this.prog(VS_FULL, FS_BLUR), post: this.prog(VS_FULL, FS_POST) };
     this.empty = gl.createVertexArray();
     this.mesh = this.dyn(700000, [3, 3, 4]); this.spr = this.dyn(140000, [3, 2, 4]); this.line = this.dyn(120000, [3, 4]); this.path = this.dyn(210000, [3, 4]);
-    this.vol = gl.createTexture();
+    this.vol = gl.createTexture(); this.furn = gl.createTexture();
+    { const d = new Float32Array(FURN_MAX * 2 * 256 * 4); FURN.forEach((F, t) => F.forEach((b, i) => { d.set([b[0], b[1], b[2], b[6], b[3], b[4], b[5], 0], (t * FURN_MAX * 2 + i * 2) * 4); }));
+      gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.furn); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, FURN_MAX * 2, 256, 0, gl.RGBA, gl.FLOAT, d); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST); gl.activeTexture(gl.TEXTURE0); }
     this.pip = [this.target(300, 190), this.target(300, 190)]; this.pipReady = [false, false];
   }
   prog(vs, fs) {
@@ -355,10 +424,10 @@ class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.f); gl.viewport(0, 0, W, H); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthRange(0, 1);
     gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.depthFunc(gl.ALWAYS);
     let { p, u } = this.P.world; gl.useProgram(p); gl.bindVertexArray(this.empty);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, this.vol); gl.uniform1i(u.uVol, 0);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, this.vol); gl.uniform1i(u.uVol, 0); gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.furn); gl.uniform1i(u.uFu, 5); gl.activeTexture(gl.TEXTURE0);
     gl.uniform4fv(u.uP, cam.p); gl.uniform4fv(u.uR, cam.f.R); gl.uniform4fv(u.uU, cam.f.U); gl.uniform4fv(u.uF, cam.f.F); gl.uniform4fv(u.uA, cam.f.A);
-    const sc0 = g.level.secret, lk = sc0 ? [...g.level.links, sc0.link] : g.level.links, rm = (sc0 ? [...g.level.rooms, sc0] : g.level.rooms).slice(0, 24), bx = [...rm, ...lk.map(q => q.box)].slice(0, 60); gl.uniform1i(u.uRn, rm.length); gl.uniform1i(u.uBn, bx.length); gl.uniform4fv(u.uRc, bx.flatMap(q => q.c)); gl.uniform4fv(u.uRh, bx.flatMap(q => q.h)); gl.uniform1f(u.uSide, cam.side || 0); gl.uniform4fv(u.uSt, [...bx.map((q, i) => i < rm.length ? q.style : lk[i - rm.length].style), ...Array(60).fill(0)].slice(0, 60));
-    gl.uniform2fv(u.uTan, tan); gl.uniform3fv(u.uCa, T.a); gl.uniform3fv(u.uCb, T.b); gl.uniform3fv(u.uFog, T.fog); gl.uniform1f(u.uTime, g.time); gl.uniform1f(u.uPx, 2 * fov / H);
+    const sc0 = g.level.secret, lk = sc0 ? [...g.level.links, sc0.link] : g.level.links, rm = (sc0 ? [...g.level.rooms, sc0] : g.level.rooms).slice(0, 24), bx = [...rm, ...lk.map(q => q.box)].slice(0, 60); gl.uniform1i(u.uRn, rm.length); gl.uniform1i(u.uBn, bx.length); gl.uniform4fv(u.uRc, bx.flatMap(q => q.c)); gl.uniform4fv(u.uRh, bx.flatMap(q => q.h)); gl.uniform1f(u.uSide, cam.side || 0); { const o = this.outside; gl.uniform1i(u.uVoid, o ? 1 : 0); gl.uniform1i(u.uVi, o ? rm.indexOf(o) : 0); gl.uniform4fv(u.uLo, o ? o.c.map((v, i) => v - o.h[i] - 1) : [0, 0, 0, 0]); gl.uniform4fv(u.uHi, o ? o.c.map((v, i) => v + o.h[i] + 2) : [0, 0, 0, 0]); gl.uniform4fv(u.uFront, o ? o.front : [0, 0, 0, 0]); } gl.uniform4fv(u.uSt, [...bx.map((q, i) => i < rm.length ? q.style + 16 * (q.rot || 0) : lk[i - rm.length].style), ...Array(60).fill(0)].slice(0, 60));
+    gl.uniform2fv(u.uTan, tan); gl.uniform3fv(u.uCa, T.a); gl.uniform3fv(u.uCb, T.b); gl.uniform3fv(u.uFog, this.outside ? [0, 0, 0] : T.fog); gl.uniform1f(u.uTime, g.time); gl.uniform1f(u.uPx, 2 * fov / H);
     gl.uniform3fv(u.uNc, rm.flatMap(q => g.level.neon(q))); gl.uniform3fv(u.uNk, g.level.neon(null));
     const ho = g.hole && Frame.local(cam.f, V.sub(g.hole.pos, cam.p)), hr = ho ? g.hole.r * g.hole.r - ho[3] * ho[3] : 0; gl.uniform4fv(u.uHo, hr > .0004 ? [ho[0], ho[1], ho[2], Math.sqrt(hr)] : [0, 0, 0, 0]);
     const L = this.lights(g, cam); gl.uniform1i(u.uLn, L.length); if (L.length) { gl.uniform4fv(u.uLP, L.flatMap(l => l.pos)); gl.uniform4fv(u.uLC, L.flatMap(l => [...l.c, l.r])); }
@@ -467,8 +536,15 @@ class Renderer {
     if (g.portal) add(g.portal.pos, NEON.G, 8, 1);
     return o.sort((a, b) => a.s - b.s).slice(0, 10);
   }
+  // 虚空里看到的东西：位置换回地图坐标，只留阳台房间里的和虚空里的
+  voidView(g) {
+    const L = g.level, keep = list => (list || []).filter(o => o.pos[3] >= VOID / 2 || L.inBalcony(o.pos, -.2)).map(o => Object.assign(Object.create(o), { pos: L.home(o.pos) }));
+    const v = Object.create(g); Object.assign(v, { p: Object.assign(Object.create(g.p), { pos: L.home(g.p.pos) }), enemies: keep(g.enemies), pickups: keep(g.pickups), bullets: keep(g.bullets), parts: keep(g.parts), strikes: keep(g.strikes), lights: keep(g.lights), blasts: keep(g.blasts), beams: (g.beams || []).filter(q => q.a[3] >= VOID / 2).map(q => Object.assign(Object.create(q), { a: L.home(q.a), b: L.home(q.b) })), hole: g.hole && Object.assign(Object.create(g.hole), { pos: L.home(g.hole.pos) }), portal: null, pathLv: 0, guideOn: false, passages: () => [] });
+    return v;
+  }
   render(g, W, H, fx) {
     const gl = this.gl; this.resize(W, H); this.frame++;
+    this.outside = g.p.out ? g.level.balcony : null; if (this.outside) g = this.voidView(g);
     const p = g.p, f = Frame.copy(p.f), s = g.shake * g.shake * .05;
     if (s > 1e-4) { Frame.turn(f, 'F', 'R', (Math.random() - .5) * s); Frame.turn(f, 'F', 'U', (Math.random() - .5) * s); }
     this.fov += ((p.boosting ? .92 : .8) - this.fov) * .1;

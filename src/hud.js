@@ -114,6 +114,11 @@ class Hud {
       c.beginPath(); c.moveTo(20, 0); c.lineTo(-8, -15); c.lineTo(-1, 0); c.lineTo(-8, 15); c.closePath(); c.fill(); c.stroke(); c.restore();
     }
     if (warn && this.tip('warn')) { c.globalAlpha = Math.min(1, warn); this.text('侦测到敌意', cx, cy + 158, 14, '#ffd84d', 'center', 600); c.globalAlpha = 1; }
+    if (g.homeT > 0) { // 回城读条
+      const k = g.homeT / HOME_TIME; c.lineWidth = 5; c.strokeStyle = 'rgba(10,4,24,.65)'; c.beginPath(); c.arc(cx, cy, 52, 0, Math.PI * 2); c.stroke();
+      c.strokeStyle = '#5dff8f'; c.beginPath(); c.arc(cx, cy, 52, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); c.stroke(); this.text(`回城 ${(HOME_TIME - g.homeT).toFixed(1)}`, cx, cy + 78, 14, '#5dff8f', 'center', 600);
+    }
+    if (p.out && this.tip('void', 3, 8)) this.text('按 B 回城', cx, cy + 180, 14, C_UI, 'center', 600);
     // 【沉稳】蓄势与无敌、【勇气】期间无害的敌人
     if (p.steady && (p.invul || p.still > .15)) {
       c.strokeStyle = '#ffe14d'; c.lineWidth = p.invul ? 3 : 2; c.globalAlpha = p.invul ? .75 + .25 * Math.sin(g.time * 5) : .6; c.beginPath(); c.arc(cx, cy, 34, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (p.invul ? 1 : p.still)); c.stroke(); c.globalAlpha = 1;
@@ -201,7 +206,7 @@ class Hud {
     const K = over ? .75 : 1; c.save(); c.shadowBlur = 0;
     // 覆盖层用透视：眼睛在飞船后上方 D 个单位处，近大远小；暂停菜单里的地图仍是平行投影
     const D = over ? 20 : 1e9, NZ = -D * .65;
-    const view = pos => { const l = g.local(pos), d = m => m[0] * l[0] + m[1] * l[1] + m[2] * l[2]; return [d(X) + l[3] * .38, d(Y) + l[3] * .3, d(Z), l[3]]; };
+    const me = g.level.home(g.p.pos), view = pos => { const l = Frame.local(g.p.f, V.sub(pos, me)), d = m => m[0] * l[0] + m[1] * l[1] + m[2] * l[2]; return [d(X) + l[3] * .38, d(Y) + l[3] * .3, d(Z), l[3]]; };
     const scr = q => { const k = D / (D + q[2]); return { x: cx + q[0] * S * k, y: cy - q[1] * S * k, a: q[3], z: q[2], k }; }, pj = pos => scr(view(pos));
     const line = (p, q) => { // 裁掉绕到眼睛后面的部分
       if (p[2] < NZ && q[2] < NZ) return null; const at = (u, v) => V.lerp(u, v, (NZ - u[2]) / (v[2] - u[2]));
@@ -228,7 +233,7 @@ class Hud {
     }
     c.fillStyle = c.strokeStyle = C_OK; c.lineWidth = 2; c.beginPath(); c.arc(cx, cy, over ? 6 : 5, 0, 7); c.fill();
     if (!over) { // 可自由旋转的地图才需要机头箭头
-      const tip = pj(V.mad(g.p.pos, g.p.f.F, 4.5)), dx = tip.x - cx, dy = tip.y - cy, an = Math.atan2(dy, dx); c.beginPath(); c.moveTo(cx, cy); c.lineTo(tip.x, tip.y); c.stroke();
+      const tip = pj(V.mad(me, g.p.f.F, 4.5)), dx = tip.x - cx, dy = tip.y - cy, an = Math.atan2(dy, dx); c.beginPath(); c.moveTo(cx, cy); c.lineTo(tip.x, tip.y); c.stroke();
       if (Math.hypot(dx, dy) > 8) { c.beginPath(); c.moveTo(tip.x + Math.cos(an) * 6, tip.y + Math.sin(an) * 6); c.lineTo(tip.x + Math.cos(an + 2.3) * 6, tip.y + Math.sin(an + 2.3) * 6); c.lineTo(tip.x + Math.cos(an - 2.3) * 6, tip.y + Math.sin(an - 2.3) * 6); c.fill(); }
     }
     c.restore();
